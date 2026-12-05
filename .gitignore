@@ -25,3 +25,10 @@ logs/
 .idea/
 Thumbs.db
 .DS_Store
+
+# Internal setup guides / notes
+FRIEND_SETUP_GUIDE.md
+NEW_USER_SETUP_GUIDE.md
+SETUP_GUIDE_GOOGLE_DOC.html
+SMTP_EMAIL_SETUP.md
+naukri_automation.md
