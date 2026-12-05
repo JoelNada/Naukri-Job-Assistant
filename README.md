@@ -1,0 +1,63 @@
+# Naukri Job Assistant
+
+A Windows desktop application for automating Naukri.com job search, profile refresh, and Direct Apply workflows using your local Chrome/Edge browser and Google Gemini AI (BYOK).
+
+## Features
+
+- **Modern Dark Desktop UI** (`customtkinter`): Sidebar navigation, live KPI stat cards (*Applied*, *Dry-Run Verified*, *Skipped / Failed*, *Daily Cap*), and a **3-step First-Time Setup Wizard**.
+- **Local Browser CDP Integration**: Connects to your existing Chrome/Edge session via `--remote-debugging-port=9222` — no bundled Chromium binary required.
+- **Gemini AI Auto-Fill & Questionnaire Solver**:
+  - Extracts candidate profile & search keywords directly from your `.pdf` or `.docx` resume (including scanned/Canva PDFs via Gemini).
+  - Answers screening drawer questions (text, radio, checkbox, dropdown) using your profile and resume context.
+  - Automatically handles resume upload prompts (clicking *"I'll do it later"* when present or uploading your resume file).
+- **Live Activity Log with `Ctrl+F` Find**: Search and jump through real-time logs with match highlighting (`Enter`, `Shift+Enter`, `Esc`).
+- **Dry-Run Mode & Daily Cap**: Safely test scraping and Direct Apply detection without submitting applications, and enforce daily application limits.
+- **Email Summaries**: Optional SMTP summary notifications after each run.
+
+## Project Structure
+
+```text
+├── gui_app.py              # CustomTkinter desktop GUI & Setup Wizard
+├── main.py                 # CLI entry point (--dry-run, --limit, --headed, --skip-refresh)
+├── config.py               # Runtime configuration, paths, and Gemini model options
+├── core/
+│   ├── browser.py          # Chrome/Edge CDP launch, attach, and session verification
+│   ├── job_scraper.py      # Naukri search pagination and job deduplication
+│   ├── applier.py          # Direct Apply & questionnaire drawer automation
+│   ├── questionnaire.py    # Resume text extraction & Gemini AI Q&A solver
+│   ├── profile_refresher.py# Automated Naukri profile refresh
+│   ├── tracker.py          # Local JSON job application history & daily cap tracking
+│   └── notifier.py         # SMTP email summary notifications
+├── assets/                 # App icon (.png / .ico)
+├── build_exe.spec          # PyInstaller packaging spec
+└── installer.iss           # Inno Setup 6 Windows installer script
+```
+
+## Getting Started (From Source)
+
+1. **Create & activate a virtual environment**:
+   ```powershell
+   python -m venv .venv
+   .\.venv\Scripts\Activate.ps1
+   pip install -r requirements.txt
+   ```
+2. **Run the Desktop GUI**:
+   ```powershell
+   python gui_app.py
+   ```
+3. **Or run via CLI (Dry-Run)**:
+   ```powershell
+   python main.py --dry-run --limit 2 --headed --skip-refresh
+   ```
+
+## Building the Windows Installer
+
+1. **Build the executable** with PyInstaller:
+   ```powershell
+   .\.venv\Scripts\pyinstaller.exe build_exe.spec --noconfirm
+   ```
+2. **Compile the installer** with Inno Setup 6:
+   ```powershell
+   & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer.iss
+   ```
+   Output: `dist_installer\NaukriJobAssistant_Setup.exe`

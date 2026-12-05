@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+
+# Build & Installer outputs
+build/
+dist/
+dist_installer/
+
+# Personal / Runtime Data
+.env
+profile_data.py
+data/
+logs/
+*.pdf
+*.docx
+*.log
+
+# IDE / OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

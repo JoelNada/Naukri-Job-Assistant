@@ -1,0 +1,408 @@
+"""Gemini-first Naukri screening questionnaire solver with resume/profile context and safe skip guard."""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from rapidfuzz import fuzz
+
+import config
+
+logger = logging.getLogger(__name__)
+
+# Optional legacy profile_data fallback (never required for the packaged/sellable app)
+try:
+    from profile_data import PROFILE_SUMMARY as _LEGACY_PROFILE_SUMMARY
+    from profile_data import QA_RULES as _LEGACY_QA_RULES
+    from profile_data import SKILL_EXPERIENCE_YEARS as _LEGACY_SKILLS
+except Exception:
+    _LEGACY_PROFILE_SUMMARY = ""
+    _LEGACY_QA_RULES = []
+    _LEGACY_SKILLS = {}
+
+
+@dataclass
+class QuestionItem:
+    """Normalized representation of a screening question extracted from the DOM."""
+
+    prompt: str
+    input_type: str = "text"  # "radio", "checkbox", "select", "number", "text", "textarea", "file"
+    options: list[str] = field(default_factory=list)
+    required: bool = True
+
+
+@dataclass
+class ResolutionResult:
+    """Resolved answer and provenance for a screening question."""
+
+    answer: str | None
+    source: str  # "resume", "llm", "exact", "fuzzy", "skill", "unknown"
+    confidence: float
+
+
+def normalize_text(text: str) -> str:
+    """Lowercase and strip punctuation/extra spaces for consistent matching."""
+    cleaned = re.sub(r"[^a-z0-9\s]", " ", (text or "").lower())
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def extract_resume_text(resume_path: Path | None, max_chars: int = 6000) -> str:
+    """Extract plain text from a PDF, DOCX, or text resume to provide context to Gemini."""
+    if not resume_path or not resume_path.exists():
+        return ""
+
+    suffix = resume_path.suffix.lower()
+    try:
+        if suffix in (".txt", ".md"):
+            return resume_path.read_text(encoding="utf-8", errors="ignore")[:max_chars].strip()
+        if suffix == ".docx":
+            import zipfile
+            import xml.etree.ElementTree as ET
+
+            with zipfile.ZipFile(resume_path, "r") as zf:
+                xml_content = zf.read("word/document.xml")
+            tree = ET.fromstring(xml_content)
+            texts = [elem.text for elem in tree.iter() if elem.tag.endswith("}t") and elem.text]
+            return " ".join(texts)[:max_chars].strip()
+        if suffix == ".pdf":
+            from pypdf import PdfReader
+
+            reader = PdfReader(str(resume_path))
+            parts = []
+            for page in reader.pages:
+                txt = page.extract_text() or ""
+                if txt.strip():
+                    parts.append(txt.strip())
+            return "\n".join(parts)[:max_chars].strip()
+    except Exception as exc:
+        logger.warning("Could not read resume text from %s: %s", resume_path, exc)
+    return ""
+
+
+def build_candidate_context(resume_text: str = "") -> str:
+    """Build a structured candidate summary from GUI profile settings and resume text."""
+    lines: list[str] = []
+    profile = getattr(config, "CANDIDATE_PROFILE", {}) or {}
+    label_map = [
+        ("full_name", "Full Name"),
+        ("total_experience", "Total Experience"),
+        ("current_ctc", "Current CTC"),
+        ("expected_ctc", "Expected CTC"),
+        ("notice_period", "Notice Period"),
+        ("current_location", "Current Location"),
+        ("preferred_locations", "Preferred Locations"),
+        ("willing_to_relocate", "Willing to Relocate"),
+        ("skills", "Key Skills"),
+        ("additional_notes", "Additional Notes"),
+    ]
+    for key, label in label_map:
+        val = str(profile.get(key, "") or "").strip()
+        if val:
+            lines.append(f"{label}: {val}")
+
+    if config.EXPERIENCE_YEARS and not profile.get("total_experience"):
+        lines.append(f"Total Experience: {config.EXPERIENCE_YEARS} Years")
+    if config.TARGET_LOCATIONS and not profile.get("preferred_locations"):
+        lines.append(f"Preferred Locations: {', '.join(config.TARGET_LOCATIONS)}")
+
+    sections: list[str] = []
+    if lines:
+        sections.append("Candidate Profile:\n" + "\n".join(lines))
+    if resume_text:
+        sections.append("Resume Content:\n" + resume_text)
+    if not sections and _LEGACY_PROFILE_SUMMARY:
+        sections.append(_LEGACY_PROFILE_SUMMARY)
+
+    return "\n\n".join(sections).strip()
+
+
+def _match_option(desired: str, options: list[str]) -> str | None:
+    """Map a candidate answer onto the closest available choice option."""
+    if not options:
+        return desired
+
+    norm_desired = normalize_text(desired)
+    for opt in options:
+        if normalize_text(opt) == norm_desired:
+            return opt
+
+    if norm_desired in {"yes", "no"}:
+        for opt in options:
+            opt_norm = normalize_text(opt)
+            if opt_norm.startswith(norm_desired) or norm_desired in opt_norm.split():
+                return opt
+
+    if norm_desired in {"na", "n a", "not applicable", "none"}:
+        for opt in options:
+            opt_norm = normalize_text(opt)
+            if opt_norm in {"no", "none", "not applicable", "na", "n a"}:
+                return opt
+            if "not applicable" in opt_norm or "none" in opt_norm:
+                return opt
+
+    digits = re.findall(r"\d+(?:\.\d+)?", desired)
+    if digits:
+        target_num = digits[0]
+        for opt in options:
+            if re.search(rf"\b{re.escape(target_num)}\b", opt):
+                return opt
+
+    best_opt = None
+    best_score = 0.0
+    for opt in options:
+        score = fuzz.token_set_ratio(norm_desired, normalize_text(opt))
+        if score > best_score:
+            best_score = score
+            best_opt = opt
+
+    if best_opt is not None and best_score >= 65:
+        return best_opt
+
+    return None
+
+
+def _select_answer_for_input(rule, question: QuestionItem) -> str | None:
+    """Adapt a matched legacy QARule's answer to numeric inputs or discrete option lists."""
+    if question.options:
+        matched = _match_option(rule.answer, question.options)
+        if matched is not None:
+            return matched
+        if getattr(rule, "numeric_answer", None):
+            matched_num = _match_option(rule.numeric_answer, question.options)
+            if matched_num is not None:
+                return matched_num
+        return None
+
+    if question.input_type == "number" or (
+        getattr(rule, "numeric_answer", None) is not None
+        and any(tok in normalize_text(question.prompt) for tok in ("in years", "in days", "in lpa", "numeric", "number"))
+    ):
+        return rule.numeric_answer or rule.answer
+
+    return rule.answer
+
+
+def _try_skill_match(norm_prompt: str, question: QuestionItem) -> ResolutionResult | None:
+    """Optional legacy skill-specific experience or rating fallback."""
+    if not _LEGACY_SKILLS:
+        return None
+    is_rating = any(word in norm_prompt for word in ("rate ", "rating", "scale of", "out of 5", "proficiency"))
+    is_experience = any(word in norm_prompt for word in ("experience", "years", "yrs", "how long", "worked on", "worked with"))
+    if not (is_rating or is_experience):
+        return None
+
+    for skill in sorted(_LEGACY_SKILLS.keys(), key=len, reverse=True):
+        if re.search(rf"\b{re.escape(skill)}\b", norm_prompt):
+            raw_answer = "4" if is_rating else (
+                _LEGACY_SKILLS[skill]
+                if question.input_type == "number"
+                else f"{_LEGACY_SKILLS[skill]} Years"
+            )
+            if question.options:
+                matched = _match_option(raw_answer, question.options) or _match_option(
+                    _LEGACY_SKILLS[skill], question.options
+                )
+                if matched:
+                    return ResolutionResult(answer=matched, source="skill", confidence=95.0)
+                return None
+            return ResolutionResult(answer=raw_answer, source="skill", confidence=95.0)
+
+    return None
+
+
+class QuestionnaireSolver:
+    """Resolves screening questions using Gemini AI (primary) with resume + profile context."""
+
+    def __init__(self, gemini_api_key: str | None = None, fuzzy_threshold: int | None = None) -> None:
+        self.gemini_api_key = (config.GEMINI_API_KEY if gemini_api_key is None else gemini_api_key).strip()
+        self.fuzzy_threshold = config.FUZZY_MATCH_THRESHOLD if fuzzy_threshold is None else fuzzy_threshold
+        self._genai_client = None
+        self._resume_text = extract_resume_text(config.RESUME_PATH)
+        self._candidate_context = build_candidate_context(self._resume_text)
+
+    def _get_genai_client(self):
+        if not self.gemini_api_key:
+            return None
+        if self._genai_client is None:
+            from google import genai
+
+            self._genai_client = genai.Client(api_key=self.gemini_api_key)
+        return self._genai_client
+
+    def resolve_stage2_llm(self, question: QuestionItem) -> ResolutionResult | None:
+        """Use Gemini AI to answer any screening question based on the user's resume & profile."""
+        client = self._get_genai_client()
+        if client is None:
+            return None
+
+        options_text = " | ".join(question.options) if question.options else "None (free text / number input)"
+        context_block = self._candidate_context or "No detailed profile provided; answer concisely if general."
+        prompt = (
+            "You are an assistant filling out a job application screening questionnaire on behalf of a candidate.\n\n"
+            f"{context_block}\n\n"
+            f"Question: {question.prompt}\n"
+            f"Input type: {question.input_type}\n"
+            f"Allowed options: {options_text}\n\n"
+            "Strict rules:\n"
+            "1. Return ONLY the exact answer value to type or select — no explanations, no quotes, no markdown.\n"
+            "2. If Allowed options are listed and Input type is 'radio' or 'select', return ONE of the allowed options verbatim.\n"
+            "3. If Allowed options are listed and Input type is 'checkbox', return one or more matching allowed options verbatim separated by commas.\n"
+            "4. If Input type is 'number' or the question asks for a numeric value (e.g. years, LPA, days), return ONLY the number (e.g. 4 or 12).\n"
+            "5. For text/textarea inputs, keep the answer short, professional, and directly responsive to the question.\n"
+            "6. Never output a file path for a text question.\n"
+            "7. For Yes/No questions about a skill, tool, or experience (e.g. 'Do you have full stack experience?'), answer 'Yes' if supported by the resume/profile, otherwise answer 'No' (or the matching allowed option) — do NOT return UNKNOWN.\n"
+            "8. For numeric 'years of experience in X' questions where X is not in the resume/profile, return '0' (or the lowest matching option) — do NOT return UNKNOWN.\n"
+            "9. Only return UNKNOWN if the question asks for sensitive private data not in the resume/profile (e.g. PAN, Aadhaar, passport number, DOB)."
+        )
+        try:
+            response = client.models.generate_content(
+                model=config.GEMINI_MODEL or "gemini-3.8-flash",
+                contents=prompt,
+            )
+            raw = (response.text or "").strip().strip('"').strip("'")
+            if not raw or raw.upper() == "UNKNOWN":
+                return None
+
+            if question.input_type == "number":
+                nums = re.findall(r"\d+(?:\.\d+)?", raw)
+                if nums:
+                    raw = nums[0]
+
+            if question.options:
+                if question.input_type == "checkbox":
+                    parts = [p.strip() for p in raw.replace(";", ",").split(",") if p.strip()]
+                    matched_opts: list[str] = []
+                    for part in parts:
+                        m = _match_option(part, question.options)
+                        if m and m not in matched_opts:
+                            matched_opts.append(m)
+                    if not matched_opts:
+                        logger.warning("Gemini checkbox answer '%s' did not match options %s", raw, question.options)
+                        return None
+                    joined = ", ".join(matched_opts)
+                    logger.info("Gemini answered '%s' -> '%s' (checkbox)", question.prompt, joined)
+                    return ResolutionResult(answer=joined, source="llm", confidence=90.0)
+
+                matched = _match_option(raw, question.options)
+                if matched is None:
+                    logger.warning("Gemini answer '%s' did not match options %s", raw, question.options)
+                    return None
+                logger.info("Gemini answered '%s' -> '%s' (option)", question.prompt, matched)
+                return ResolutionResult(answer=matched, source="llm", confidence=90.0)
+
+            logger.info("Gemini answered '%s' -> '%s'", question.prompt, raw)
+            return ResolutionResult(answer=raw, source="llm", confidence=90.0)
+        except Exception as exc:
+            logger.warning("Gemini failed for '%s': %s", question.prompt, exc)
+            return None
+
+    def resolve_stage1(self, question: QuestionItem) -> ResolutionResult | None:
+        """Legacy deterministic fallback (only used if Gemini is unavailable or returns None)."""
+        if not _LEGACY_QA_RULES:
+            return None
+
+        norm_prompt = normalize_text(question.prompt)
+        if not norm_prompt:
+            return None
+
+        for rule in _LEGACY_QA_RULES:
+            for pattern in rule.prompts:
+                norm_pattern = normalize_text(pattern)
+                if norm_prompt == norm_pattern or norm_pattern in norm_prompt:
+                    selected = _select_answer_for_input(rule, question)
+                    if selected is not None:
+                        return ResolutionResult(answer=selected, source="exact", confidence=100.0)
+
+        skill_res = _try_skill_match(norm_prompt, question)
+        if skill_res is not None:
+            return skill_res
+
+        best_rule = None
+        best_score = 0.0
+        for rule in _LEGACY_QA_RULES:
+            for pattern in rule.prompts:
+                norm_pattern = normalize_text(pattern)
+                score = float(fuzz.token_set_ratio(norm_prompt, norm_pattern))
+                if score > best_score:
+                    best_score = score
+                    best_rule = rule
+
+        if best_rule is not None and best_score >= self.fuzzy_threshold:
+            selected = _select_answer_for_input(best_rule, question)
+            if selected is not None:
+                return ResolutionResult(answer=selected, source="fuzzy", confidence=best_score)
+
+        return None
+
+    def solve(self, question: QuestionItem) -> ResolutionResult:
+        """Resolve a question: file upload -> Gemini AI -> optional legacy rules -> Safe Skip."""
+        # Only treat as resume file upload when the DOM input is actually a file input
+        if question.input_type == "file":
+            return ResolutionResult(answer=str(config.RESUME_PATH), source="resume", confidence=100.0)
+
+        # Primary: Gemini AI using live question + input type + resume/profile context
+        llm_res = self.resolve_stage2_llm(question)
+        if llm_res is not None:
+            return llm_res
+
+        # Fallback: legacy rules if present
+        stage1 = self.resolve_stage1(question)
+        if stage1 is not None:
+            return stage1
+
+        return ResolutionResult(answer=None, source="unknown", confidence=0.0)
+
+
+def extract_profile_and_keywords_from_resume(
+    resume_path: Path,
+    gemini_api_key: str,
+    model: str = "gemini-3.8-flash",
+) -> dict:
+    """Use Gemini AI to extract job search keywords and candidate profile fields from a resume."""
+    if not gemini_api_key.strip():
+        raise ValueError("Please enter your Gemini API Key first.")
+    if not resume_path or not resume_path.exists():
+        raise ValueError(f"Resume file not found: {resume_path}")
+
+    from google import genai
+    from google.genai import types
+
+    client = genai.Client(api_key=gemini_api_key.strip())
+    instruction = (
+        "Analyze the attached/provided resume and return ONLY a valid JSON object (no markdown fences, no commentary) "
+        "with these exact keys:\n"
+        "- search_queries: array of 4 to 6 best job title keywords to search on Naukri (e.g. [\"Python Developer\", \"Backend Engineer\"])\n"
+        "- experience_years: integer total years of professional experience (e.g. 3)\n"
+        "- full_name: candidate's full name as string\n"
+        "- total_experience: string like \"3 Years\"\n"
+        "- current_location: city name as string (or empty string if not found)\n"
+        "- skills: comma-separated string of top 10-15 technical skills\n"
+    )
+
+    resume_text = extract_resume_text(resume_path, max_chars=8000)
+    if resume_text:
+        contents: object = f"{instruction}\nResume:\n{resume_text}"
+    elif resume_path.suffix.lower() == ".pdf":
+        # Fallback for scanned/Canva/image PDFs: send PDF bytes directly to Gemini
+        pdf_bytes = resume_path.read_bytes()
+        contents = [
+            types.Part.from_bytes(data=pdf_bytes, mime_type="application/pdf"),
+            instruction,
+        ]
+    else:
+        raise ValueError(
+            f"Could not extract text from '{resume_path.name}'. Please select a PDF, DOCX, or TXT resume."
+        )
+
+    response = client.models.generate_content(model=model or "gemini-3.8-flash", contents=contents)
+    raw = (response.text or "").strip()
+    raw = re.sub(r"^```(?:json)?\s*", "", raw)
+    raw = re.sub(r"\s*```$", "", raw)
+    data = json.loads(raw)
+    if not isinstance(data, dict):
+        raise ValueError("Gemini did not return a JSON object.")
+    return data

@@ -1,0 +1,34 @@
+<#
+.SYNOPSIS
+    Builds the Naukri Job Assistant Windows executable (.exe) and optional Inno Setup installer.
+#>
+$ErrorActionPreference = "Stop"
+
+$VenvPython = ".\.venv\Scripts\python.exe"
+if (-not (Test-Path $VenvPython)) {
+    throw "Virtual environment not found at $VenvPython"
+}
+
+Write-Host "1. Ensuring build dependencies (pypdf, pyinstaller)..." -ForegroundColor Cyan
+& $VenvPython -m pip install --quiet pypdf pyinstaller
+
+Write-Host "2. Building standalone GUI executable with PyInstaller..." -ForegroundColor Cyan
+& $VenvPython -m PyInstaller --noconfirm --clean build_exe.spec
+
+Write-Host "3. Checking for Inno Setup (ISCC.exe)..." -ForegroundColor Cyan
+$iscc = Get-Command iscc -ErrorAction SilentlyContinue
+if (-not $iscc) {
+    $defaultIscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+    if (Test-Path $defaultIscc) {
+        $iscc = $defaultIscc
+    }
+}
+
+if ($iscc) {
+    Write-Host "Compiling Windows installer (NaukriJobAssistant_Setup.exe)..." -ForegroundColor Green
+    & $iscc installer.iss
+    Write-Host "Installer created in dist_installer\NaukriJobAssistant_Setup.exe" -ForegroundColor Green
+} else {
+    Write-Host "Inno Setup (ISCC.exe) not found. Portable app is ready in dist\NaukriJobAssistant\NaukriJobAssistant.exe" -ForegroundColor Yellow
+    Write-Host "To build the Setup.exe installer, install Inno Setup 6 (https://jrsoftware.org/isinfo.php) and re-run this script." -ForegroundColor Yellow
+}
