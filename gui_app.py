@@ -340,6 +340,7 @@ class NaukriAssistantApp(ctk.CTk):
         self.daily_cap_var = ctk.StringVar(value="25")
         self.exp_years_var = ctk.StringVar(value="3")
         self.freshness_var = ctk.StringVar(value="7")
+        self.freshness_unit_var = ctk.StringVar(value="days")
         self.max_pages_var = ctk.StringVar(value="2")
         self.cdp_port_var = ctk.StringVar(value="9222")
 
@@ -402,6 +403,7 @@ class NaukriAssistantApp(ctk.CTk):
         self.nav_buttons: dict[str, ctk.CTkButton] = {}
         nav_items = [
             ("dashboard", "Dashboard & Run"),
+            ("applied", "Applied Jobs"),
             ("search", "Search & Limits"),
             ("profile", "Profile & Gemini AI"),
             ("email", "Email Notifications"),
@@ -444,6 +446,7 @@ class NaukriAssistantApp(ctk.CTk):
 
         self.pages: dict[str, ctk.CTkFrame] = {}
         self._build_dashboard_page()
+        self._build_applied_page()
         self._build_search_page()
         self._build_profile_page()
         self._build_email_page()
@@ -459,6 +462,8 @@ class NaukriAssistantApp(ctk.CTk):
                 btn.configure(fg_color="#1D4ED8", text_color="#FFFFFF")
             else:
                 btn.configure(fg_color="transparent", text_color="#CBD5E1")
+        if key == "applied":
+            self._refresh_applied_jobs()
 
     def _open_setup_wizard(self) -> None:
         SetupWizardModal(self)
@@ -630,6 +635,170 @@ class NaukriAssistantApp(ctk.CTk):
         self.bind_all("<Control-F>", lambda _e: self._open_find_bar())
 
     # ── Page 2: Search & Limits ───────────────────────────────────────────────
+    def _build_applied_page(self) -> None:
+        page = ctk.CTkFrame(self.content, fg_color="transparent")
+        self.pages["applied"] = page
+        page.grid_columnconfigure(0, weight=1)
+        page.grid_rowconfigure(2, weight=1)
+
+        header = ctk.CTkFrame(page, fg_color="transparent")
+        header.grid(row=0, column=0, sticky="ew", padx=24, pady=(20, 8))
+        ctk.CTkLabel(header, text="Daily Applied Jobs", font=ctk.CTkFont(size=20, weight="bold")).pack(anchor="w")
+        ctk.CTkLabel(
+            header,
+            text="View jobs applied on a specific date or export your history to CSV.",
+            text_color="#94A3B8",
+            font=ctk.CTkFont(size=12),
+        ).pack(anchor="w", pady=(2, 0))
+
+        controls = ctk.CTkFrame(page, fg_color="#1E293B", corner_radius=12)
+        controls.grid(row=1, column=0, sticky="ew", padx=24, pady=(4, 12))
+
+        self.applied_day_var = ctk.StringVar(value=JobTracker.today_key())
+        self.applied_status_var = ctk.StringVar(value="applied")
+
+        ctk.CTkLabel(controls, text="Date:", text_color="#CBD5E1").pack(side="left", padx=(14, 6), pady=12)
+        self.applied_day_menu = ctk.CTkOptionMenu(
+            controls,
+            variable=self.applied_day_var,
+            values=[JobTracker.today_key()],
+            width=130,
+            command=lambda _v: self._refresh_applied_jobs(),
+        )
+        self.applied_day_menu.pack(side="left", padx=(0, 14), pady=12)
+
+        ctk.CTkLabel(controls, text="Status:", text_color="#CBD5E1").pack(side="left", padx=(0, 6), pady=12)
+        ctk.CTkOptionMenu(
+            controls,
+            variable=self.applied_status_var,
+            values=["applied", "all", "skipped_external", "already_applied_on_site"],
+            width=165,
+            command=lambda _v: self._refresh_applied_jobs(),
+        ).pack(side="left", padx=(0, 14), pady=12)
+
+        self.applied_count_label = ctk.CTkLabel(controls, text="0 jobs", text_color="#94A3B8", font=ctk.CTkFont(size=12))
+        self.applied_count_label.pack(side="left", padx=(4, 0))
+
+        ctk.CTkButton(
+            controls, text="Export CSV", width=100, height=30, fg_color="#10B981", hover_color="#059669", command=self._export_applied_csv
+        ).pack(side="right", padx=(6, 14), pady=12)
+        ctk.CTkButton(
+            controls, text="Refresh", width=80, height=30, fg_color="#334155", hover_color="#475569", command=self._refresh_applied_jobs
+        ).pack(side="right", padx=4, pady=12)
+
+        self.applied_list_frame = ctk.CTkScrollableFrame(page, fg_color="#0F172A", corner_radius=12)
+        self.applied_list_frame.grid(row=2, column=0, sticky="nsew", padx=24, pady=(0, 20))
+        self.applied_list_frame.grid_columnconfigure(0, weight=1)
+        self.bind_all("<MouseWheel>", self._on_applied_mousewheel, add="+")
+
+    def _on_applied_mousewheel(self, event: Any) -> str | None:
+        if not hasattr(self, "applied_list_frame") or not self.applied_list_frame.winfo_ismapped():
+            return None
+        x0 = self.applied_list_frame.winfo_rootx()
+        y0 = self.applied_list_frame.winfo_rooty()
+        x1 = x0 + self.applied_list_frame.winfo_width()
+        y1 = y0 + self.applied_list_frame.winfo_height()
+        if not (x0 <= event.x_root <= x1 and y0 <= event.y_root <= y1):
+            return None
+        step = -1 if event.delta > 0 else 1
+        self.applied_list_frame._parent_canvas.yview_scroll(step * 2, "units")
+        return "break"
+
+    def _refresh_applied_jobs(self) -> None:
+        tracker = JobTracker()
+        days = tracker.get_available_days()
+        self.applied_day_menu.configure(values=days)
+        if self.applied_day_var.get() not in days:
+            self.applied_day_var.set(days[0])
+
+        day = self.applied_day_var.get()
+        status_sel = self.applied_status_var.get()
+        status_filter = None if status_sel == "all" else status_sel
+        jobs = tracker.get_jobs_by_day(day=day, status=status_filter)
+
+        self.applied_count_label.configure(text=f"{len(jobs)} job{'s' if len(jobs) != 1 else ''}")
+
+        for child in self.applied_list_frame.winfo_children():
+            child.destroy()
+
+        if not jobs:
+            ctk.CTkLabel(
+                self.applied_list_frame,
+                text=f"No jobs recorded for {day} ({status_sel}).",
+                text_color="#64748B",
+                font=ctk.CTkFont(size=13),
+            ).pack(pady=40)
+            return
+
+        for idx, job in enumerate(jobs):
+            card = ctk.CTkFrame(self.applied_list_frame, fg_color="#1E293B", corner_radius=10)
+            card.grid(row=idx, column=0, sticky="ew", padx=8, pady=5)
+            card.grid_columnconfigure(0, weight=1)
+
+            title = str(job.get("title") or "Untitled Role")
+            company = str(job.get("company") or "Unknown Company")
+            status = str(job.get("status") or "")
+            ts = str(job.get("timestamp") or "").replace("T", " ")
+            url = str(job.get("url") or "")
+
+            ctk.CTkLabel(
+                card, text=title, font=ctk.CTkFont(size=13, weight="bold"), anchor="w"
+            ).grid(row=0, column=0, sticky="ew", padx=14, pady=(10, 2))
+            ctk.CTkLabel(
+                card, text=f"{company}  •  {status}  •  {ts}", text_color="#94A3B8", font=ctk.CTkFont(size=11), anchor="w"
+            ).grid(row=1, column=0, sticky="ew", padx=14, pady=(0, 10))
+
+            if url:
+                ctk.CTkButton(
+                    card,
+                    text="Open",
+                    width=70,
+                    height=28,
+                    fg_color="#1D4ED8",
+                    hover_color="#2563EB",
+                    command=lambda u=url: webbrowser.open(u),
+                ).grid(row=0, column=1, rowspan=2, padx=14, pady=10)
+
+        self.applied_list_frame.update_idletasks()
+        self.applied_list_frame._parent_canvas.configure(scrollregion=self.applied_list_frame._parent_canvas.bbox("all"))
+        self.applied_list_frame._parent_canvas.yview_moveto(0)
+
+    def _export_applied_csv(self) -> None:
+        import csv
+
+        tracker = JobTracker()
+        day = self.applied_day_var.get()
+        status_sel = self.applied_status_var.get()
+        status_filter = None if status_sel == "all" else status_sel
+        jobs = tracker.get_jobs_by_day(day=day, status=status_filter)
+
+        if not jobs:
+            messagebox.showinfo("Export CSV", f"No jobs found for {day} ({status_sel}) to export.")
+            return
+
+        save_path = filedialog.asksaveasfilename(
+            title="Export Applied Jobs to CSV",
+            defaultextension=".csv",
+            initialfile=f"naukri_jobs_{day}.csv",
+            filetypes=[("CSV files", "*.csv"), ("All files", "*.*")],
+        )
+        if not save_path:
+            return
+
+        with open(save_path, "w", newline="", encoding="utf-8") as fh:
+            writer = csv.DictWriter(fh, fieldnames=["job_id", "title", "company", "status", "timestamp", "url"])
+            writer.writeheader()
+            for job in jobs:
+                writer.writerow({
+                    "job_id": job.get("job_id", ""),
+                    "title": job.get("title", ""),
+                    "company": job.get("company", ""),
+                    "status": job.get("status", ""),
+                    "timestamp": job.get("timestamp", ""),
+                    "url": job.get("url", ""),
+                })
+        messagebox.showinfo("Export CSV", f"Exported {len(jobs)} jobs to:\n{save_path}")
+
     def _build_search_page(self) -> None:
         page = ctk.CTkScrollableFrame(self.content, fg_color="transparent")
         self.pages["search"] = page
@@ -658,7 +827,7 @@ class NaukriAssistantApp(ctk.CTk):
         fields = [
             ("Daily Application Cap", self.daily_cap_var),
             ("Experience (Years)", self.exp_years_var),
-            ("Job Freshness (Days)", self.freshness_var),
+            ("Job Freshness", None),
             ("Max Pages per Keyword", self.max_pages_var),
             ("Chrome CDP Port", self.cdp_port_var),
         ]
@@ -668,7 +837,17 @@ class NaukriAssistantApp(ctk.CTk):
             cell.grid(row=r, column=c, sticky="ew", padx=(0, 16), pady=6)
             grid.grid_columnconfigure(c, weight=1)
             ctk.CTkLabel(cell, text=label).pack(anchor="w")
-            ctk.CTkEntry(cell, textvariable=var, height=34, fg_color="#0F172A").pack(fill="x", pady=(4, 0))
+            if var is None:
+                row_f = ctk.CTkFrame(cell, fg_color="transparent")
+                row_f.pack(fill="x", pady=(4, 0))
+                ctk.CTkEntry(row_f, textvariable=self.freshness_var, height=34, fg_color="#0F172A").pack(
+                    side="left", fill="x", expand=True, padx=(0, 8)
+                )
+                ctk.CTkOptionMenu(
+                    row_f, variable=self.freshness_unit_var, values=["days", "hours"], width=90, height=34
+                ).pack(side="right")
+            else:
+                ctk.CTkEntry(cell, textvariable=var, height=34, fg_color="#0F172A").pack(fill="x", pady=(4, 0))
 
         ctk.CTkButton(page, text="Save Search Settings", height=38, command=self._save_settings).pack(
             anchor="e", padx=22, pady=(0, 20)
@@ -830,7 +1009,9 @@ class NaukriAssistantApp(ctk.CTk):
         self.daily_cap_var.set(str(cfg.get("daily_cap", 25)))
         self.stat_cap_var.set(str(cfg.get("daily_cap", 25)))
         self.exp_years_var.set(str(cfg.get("experience_years", 3)))
-        self.freshness_var.set(str(cfg.get("freshness_days", 7)))
+        self.freshness_var.set(str(cfg.get("freshness_value", cfg.get("freshness_days", 7))))
+        unit = str(cfg.get("freshness_unit", "days")).strip().lower()
+        self.freshness_unit_var.set(unit if unit in ("days", "hours") else "days")
         self.max_pages_var.set(str(cfg.get("max_pages_per_query", 2)))
         self.cdp_port_var.set(str(cfg.get("cdp_port", 9222)))
 
@@ -865,7 +1046,9 @@ class NaukriAssistantApp(ctk.CTk):
             "search_queries": queries,
             "target_locations": locations,
             "experience_years": _int(self.exp_years_var.get(), 3),
-            "freshness_days": _int(self.freshness_var.get(), 7),
+            "freshness_days": _int(self.freshness_var.get(), 7) if self.freshness_unit_var.get() == "days" else max(1, (_int(self.freshness_var.get(), 24) + 23) // 24),
+            "freshness_unit": self.freshness_unit_var.get(),
+            "freshness_value": _int(self.freshness_var.get(), 7),
             "max_pages_per_query": _int(self.max_pages_var.get(), 2),
             "daily_cap": _int(self.daily_cap_var.get(), 25),
             "min_delay_seconds": float(self.cfg.get("min_delay_seconds", 4.0)),
@@ -965,7 +1148,10 @@ class NaukriAssistantApp(ctk.CTk):
     def _open_naukri_login(self) -> None:
         self._save_settings(silent=True)
         try:
-            launch_debug_browser_for_login(port=config.CDP_PORT)
+            ok, msg = launch_debug_browser_for_login()
+            if not ok:
+                messagebox.showerror("Browser Launch Error", msg)
+                return
             logging.info("Opened Naukri login browser on CDP port %d. Please log in, then click Start.", config.CDP_PORT)
             messagebox.showinfo(
                 "Naukri Login Opened",

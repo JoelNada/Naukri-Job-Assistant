@@ -46,6 +46,8 @@ SEARCH_QUERIES: list[str] = [
 TARGET_LOCATIONS: list[str] = ["Hyderabad"]
 EXPERIENCE_YEARS: int = 4
 FRESHNESS_DAYS: int = 7
+FRESHNESS_UNIT: str = "days"  # "days" or "hours"
+FRESHNESS_VALUE: int = 7
 MAX_PAGES_PER_QUERY: int = 3
 
 # Rate limits & anti-ban delays
@@ -127,6 +129,8 @@ def get_default_user_config() -> dict[str, Any]:
         "target_locations": list(TARGET_LOCATIONS),
         "experience_years": int(EXPERIENCE_YEARS),
         "freshness_days": int(FRESHNESS_DAYS),
+        "freshness_unit": FRESHNESS_UNIT,
+        "freshness_value": int(FRESHNESS_VALUE),
         "max_pages_per_query": int(MAX_PAGES_PER_QUERY),
         "daily_cap": int(DAILY_CAP),
         "min_delay_seconds": float(MIN_DELAY_SECONDS),
@@ -151,6 +155,7 @@ def get_default_user_config() -> dict[str, Any]:
 def apply_user_config(cfg: dict[str, Any]) -> None:
     """Apply a user config dictionary to module-level config globals."""
     global SEARCH_QUERIES, TARGET_LOCATIONS, EXPERIENCE_YEARS, FRESHNESS_DAYS
+    global FRESHNESS_UNIT, FRESHNESS_VALUE
     global MAX_PAGES_PER_QUERY, DAILY_CAP, MIN_DELAY_SECONDS, MAX_DELAY_SECONDS
     global DRY_RUN, HEADLESS, ENABLE_PROFILE_REFRESH, CDP_PORT, LOCAL_BROWSER_PATH
     global RESUME_PATH, GEMINI_API_KEY, GEMINI_MODEL, CANDIDATE_PROFILE
@@ -164,6 +169,17 @@ def apply_user_config(cfg: dict[str, Any]) -> None:
         EXPERIENCE_YEARS = max(0, int(cfg["experience_years"]))
     if "freshness_days" in cfg:
         FRESHNESS_DAYS = max(1, int(cfg["freshness_days"]))
+    unit = str(cfg.get("freshness_unit", "days")).strip().lower()
+    FRESHNESS_UNIT = unit if unit in ("days", "hours") else "days"
+    if "freshness_value" in cfg:
+        FRESHNESS_VALUE = max(1, int(cfg["freshness_value"]))
+    else:
+        FRESHNESS_VALUE = FRESHNESS_DAYS
+    if FRESHNESS_UNIT == "days":
+        FRESHNESS_DAYS = FRESHNESS_VALUE
+    else:
+        import math
+        FRESHNESS_DAYS = max(1, math.ceil(FRESHNESS_VALUE / 24))
     if "max_pages_per_query" in cfg:
         MAX_PAGES_PER_QUERY = max(1, int(cfg["max_pages_per_query"]))
     if "daily_cap" in cfg:

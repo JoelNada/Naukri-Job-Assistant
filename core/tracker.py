@@ -64,6 +64,31 @@ class JobTracker:
                 count += 1
         return count
 
+    def get_jobs_by_day(self, day: str | None = None, status: str | None = "applied") -> list[dict]:
+        """Return job records for the given YYYY-MM-DD day, optionally filtered by status."""
+        target_day = day or self.today_key()
+        results: list[dict] = []
+        for job_id, record in self.data["jobs"].items():
+            ts = str(record.get("timestamp", ""))
+            if not ts.startswith(target_day):
+                continue
+            if status is not None and record.get("status") != status:
+                continue
+            item = dict(record)
+            item.setdefault("job_id", job_id)
+            results.append(item)
+        results.sort(key=lambda r: str(r.get("timestamp", "")), reverse=True)
+        return results
+
+    def get_available_days(self) -> list[str]:
+        """Return sorted (newest-first) YYYY-MM-DD dates present in the tracker, including today."""
+        days = {self.today_key()}
+        for record in self.data["jobs"].values():
+            ts = str(record.get("timestamp", ""))
+            if len(ts) >= 10 and ts[4] == "-" and ts[7] == "-":
+                days.add(ts[:10])
+        return sorted(days, reverse=True)
+
     def remaining_daily_quota(self, daily_cap: int | None = None) -> int:
         cap = config.DAILY_CAP if daily_cap is None else daily_cap
         return max(0, cap - self.get_today_applied_count())

@@ -87,7 +87,28 @@ def build_search_url(
     return f"{base_path}?{'&'.join(params)}"
 
 
-def _scrape_cards_on_page(page: Page, query: str) -> list[JobListing]:
+def parse_posted_age_hours(text: str) -> float | None:
+    """Parse Naukri's posted-time label (e.g. '2 hours ago', 'Just now') into hours."""
+    if not text:
+        return None
+    low = text.strip().lower()
+    if any(k in low for k in ("just now", "few second", "today")):
+        return 0.0
+    m = re.search(r"(\d+)\s*\+?\s*(min|minute|mins|minutes|hr|hrs|hour|hours|day|days)", low)
+    if not m:
+        return None
+    val = float(m.group(1))
+    unit = m.group(2)
+    if unit.startswith("min"):
+        return val / 60.0
+    if unit.startswith(("hr", "hour")):
+        return val
+    if unit.startswith("day"):
+        return val * 24.0
+    return None
+
+
+def _scrape_cards_on_page(page: Page, query: str, max_age_hours: float | None = None) -> list[JobListing]:
     """Extract job listings from the currently loaded Naukri search results page."""
     card_selectors = [
         "div.srp-jobtuple-wrapper",
@@ -136,6 +157,14 @@ def _scrape_cards_on_page(page: Page, query: str) -> list[JobListing]:
             exp_el = card.locator(".expwdth, .exp-wrap span, span.expwdth").first
             experience = (exp_el.inner_text() if exp_el.count() > 0 else "").strip()
 
+            if max_age_hours is not None:
+                post_el = card.locator("span.job-post-day, .job-post-day, span[class*='post-day']").first
+                posted_text = (post_el.inner_text() if post_el.count() > 0 else "").strip()
+                posted_hours = parse_posted_age_hours(posted_text)
+                if posted_hours is not None and posted_hours > max_age_hours:
+                    logger.debug("Skipping '%s' (%s > %.1fh limit).", title, posted_text, max_age_hours)
+                    continue
+
             listings.append(
                 JobListing(
                     job_id=job_id,
@@ -168,9 +197,10 @@ def collect_jobs(
     seen_ids: set[str] = set()
     collected: list[JobListing] = []
 
+    max_age_hours = float(config.FRESHNESS_VALUE) if config.FRESHNESS_UNIT == "hours" else None
     for query in search_queries:
         for page_num in range(1, max_pages_per_query + 1):
-            url = build_search_url(query, target_locations, page_num=page_num)
+            url = build_search_url(query, target_locations, freshness_days=config.FRESHNESS_DAYS, page_num=page_num)
             logger.info("Searching Naukri [%s | page %d]: %s", query, page_num, url)
             page.goto(url, wait_until="domcontentloaded")
             human_delay(2.5, 4.5)
@@ -187,7 +217,7 @@ def collect_jobs(
                 logger.info("No job cards rendered for '%s' page %d; stopping pagination for query.", query, page_num)
                 break
 
-            page_listings = _scrape_cards_on_page(page, query)
+            page_listings = _scrape_cards_on_page(page, query, max_age_hours=max_age_hours)
             if not page_listings:
                 logger.info("Empty results for '%s' page %d; moving to next query.", query, page_num)
                 break
