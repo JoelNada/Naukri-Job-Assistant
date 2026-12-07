@@ -14,9 +14,9 @@ import config
 from core.applier import safe_apply_to_job
 from core.browser import has_saved_profile, open_browser, verify_session
 from core.job_scraper import collect_jobs
-from core.notifier import send_summary_notification, setup_logging
+from core.notifier import build_skipped_external_sections, send_summary_notification, setup_logging
 from core.profile_refresher import refresh_profile
-from core.questionnaire import QuestionnaireSolver
+from core.questionnaire import QuestionnaireSolver, extract_resume_text
 from core.tracker import JobTracker
 from save_session import run_interactive_login
 
@@ -97,14 +97,26 @@ def main(argv: list[str] | None = None) -> int:
             logger.info("New candidate jobs after deduplication: %d", len(candidates))
 
             solver = QuestionnaireSolver()
+            resume_text = extract_resume_text(config.RESUME_PATH) if config.RESUME_MATCH_FILTER_ENABLED else ""
+            if config.RESUME_MATCH_FILTER_ENABLED and not resume_text.strip():
+                logger.warning("Resume match filter is enabled, but no readable resume was found at %s; filter disabled for this run.", config.RESUME_PATH)
             applied_or_tested = 0
             applied_jobs: list[tuple[str, str, str]] = []
+            skipped_external_jobs: list[tuple[str, str, str]] = []
 
             for job in candidates:
                 if applied_or_tested >= run_limit:
                     break
 
-                outcome = safe_apply_to_job(page, job, solver, dry_run=dry_run)
+                outcome = safe_apply_to_job(
+                    page,
+                    job,
+                    solver,
+                    dry_run=dry_run,
+                    resume_text=resume_text,
+                    match_filter_enabled=config.RESUME_MATCH_FILTER_ENABLED,
+                    match_threshold=config.RESUME_MATCH_THRESHOLD,
+                )
                 counts[outcome.status] += 1
                 tracker.record_job(
                     job_id=job.job_id,
@@ -125,6 +137,8 @@ def main(argv: list[str] | None = None) -> int:
                         )
                         logger.info("Waiting %.1fs before next application...", delay)
                         time.sleep(delay)
+                elif outcome.status == "skipped_external":
+                    skipped_external_jobs.append((job.title, job.company, job.url))
 
         tracker.mark_run_completed(status="completed", dry_run=dry_run)
     except Exception as exc:
@@ -160,6 +174,10 @@ def main(argv: list[str] | None = None) -> int:
             for title, company, url in applied_jobs
         )
         html_lines.append(f"<p><strong>Applied Jobs:</strong></p><ul>{items}</ul>")
+    plain_skipped, html_skipped = build_skipped_external_sections(skipped_external_jobs)
+    summary += plain_skipped
+    if html_skipped:
+        html_lines.append(html_skipped)
     html_summary = "\n".join(html_lines)
 
     logger.info("Run finished.\n%s", summary)

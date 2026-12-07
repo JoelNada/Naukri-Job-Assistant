@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import html
 import logging
 import smtplib
 import sys
 from datetime import date
 from email.message import EmailMessage
+from typing import Sequence
 
 import requests
 
@@ -84,3 +86,25 @@ def send_summary_notification(subject: str, body: str, html_body: str | None = N
         _send_telegram(subject, body)
     except Exception as exc:
         logger.warning("Telegram notification failed: %s", exc)
+
+
+def build_skipped_external_sections(
+    skipped_jobs: Sequence[tuple[str, str, str]],
+) -> tuple[str, str]:
+    """Return (plain_text, html) sections for company-portal skipped jobs with clickable links."""
+    if not skipped_jobs:
+        return "", ""
+
+    plain_lines = ["\n\nSkipped Company-Portal Jobs (Apply Manually):"]
+    html_items = []
+    for title, company, url in skipped_jobs:
+        plain_lines.append(f"- {title} @ {company} ({url})")
+        html_items.append(
+            f'<li><strong>{html.escape(title)}</strong> @ {html.escape(company)} — '
+            f'<a href="{html.escape(url, quote=True)}">Apply on Company Portal</a></li>'
+        )
+    html_section = (
+        "<p><strong>Skipped Company-Portal Jobs (Apply Manually):</strong></p>"
+        f"<ul>{''.join(html_items)}</ul>"
+    )
+    return "\n".join(plain_lines), html_section

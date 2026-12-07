@@ -49,6 +49,8 @@ FRESHNESS_DAYS: int = 7
 FRESHNESS_UNIT: str = "days"  # "days" or "hours"
 FRESHNESS_VALUE: int = 7
 MAX_PAGES_PER_QUERY: int = 3
+RESUME_MATCH_FILTER_ENABLED: bool = False
+RESUME_MATCH_THRESHOLD: int = 65
 
 # Rate limits & anti-ban delays
 DAILY_CAP: int = 35
@@ -141,6 +143,8 @@ def get_default_user_config() -> dict[str, Any]:
         "cdp_port": int(CDP_PORT),
         "local_browser_path": LOCAL_BROWSER_PATH,
         "resume_path": str(RESUME_PATH) if RESUME_PATH.exists() else "",
+        "resume_match_filter_enabled": bool(RESUME_MATCH_FILTER_ENABLED),
+        "resume_match_threshold": int(RESUME_MATCH_THRESHOLD),
         "gemini_api_key": GEMINI_API_KEY,
         "gemini_model": GEMINI_MODEL or "gemini-3.8-flash",
         "smtp_host": SMTP_HOST or "smtp.gmail.com",
@@ -159,6 +163,7 @@ def apply_user_config(cfg: dict[str, Any]) -> None:
     global MAX_PAGES_PER_QUERY, DAILY_CAP, MIN_DELAY_SECONDS, MAX_DELAY_SECONDS
     global DRY_RUN, HEADLESS, ENABLE_PROFILE_REFRESH, CDP_PORT, LOCAL_BROWSER_PATH
     global RESUME_PATH, GEMINI_API_KEY, GEMINI_MODEL, CANDIDATE_PROFILE
+    global RESUME_MATCH_FILTER_ENABLED, RESUME_MATCH_THRESHOLD
     global SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, NOTIFY_EMAIL_TO
 
     if "search_queries" in cfg and isinstance(cfg["search_queries"], list):
@@ -200,6 +205,10 @@ def apply_user_config(cfg: dict[str, Any]) -> None:
         LOCAL_BROWSER_PATH = str(cfg["local_browser_path"] or "").strip()
     if "resume_path" in cfg and str(cfg["resume_path"] or "").strip():
         RESUME_PATH = Path(str(cfg["resume_path"]).strip())
+    if "resume_match_filter_enabled" in cfg:
+        RESUME_MATCH_FILTER_ENABLED = bool(cfg["resume_match_filter_enabled"])
+    if "resume_match_threshold" in cfg:
+        RESUME_MATCH_THRESHOLD = max(0, min(100, int(cfg["resume_match_threshold"] or 65)))
     if "gemini_api_key" in cfg:
         GEMINI_API_KEY = str(cfg["gemini_api_key"] or "").strip()
     if "gemini_model" in cfg and str(cfg["gemini_model"] or "").strip():

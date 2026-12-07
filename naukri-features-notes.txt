@@ -1,0 +1,18 @@
+# Naukri Job Assistant — Feature Roadmap & Patch Notes
+Ordered from easiest to hardest within Upcoming Features.
+
+## Already Implemented
+- Job Freshness in Days & Hours — Custom freshness filter supporting both days and hours.
+- Daily Applied Jobs View — View tracked job applications by day and status inside the GUI.
+- Export to CSV — Export tracked job applications to a `.csv` file.
+- Skipped Company-Portal Jobs Email — Send an HTML summary email with clickable Apply links for jobs skipped due to external company portals.
+
+## Upcoming Features (Easiest -> Hardest)
+1. Company Preferences — Add lists for preferred/target companies to prioritize and excluded/blocklisted companies to skip.
+2. 60%+ Resume Match Filter — Score each job description against the uploaded resume before applying and only apply if the match is at least 60%.
+3. Live Application Status Sync — Scrape Naukri's Applied Jobs page to check and update the current status of submitted applications.
+4. Background Scheduled Job — Run a scheduled background task to automatically scan for freshly posted jobs (within 24-48 hours).
+5. Interview Preparation Kit — Generate tailored interview prep questions and notes based on applied jobs and resume.
+6. UI Revamp (PyWebView + React) — Replace the CustomTkinter GUI with a modern React frontend connected via PyWebView's Python-JS bridge.
+7. Naukri n-vite Automation — Check if an incoming n-vite matches your skillset (skip if not), tailor/switch the resume accordingly, and auto-apply.
+8. Automate "Apply to Company Site" — Automatically navigate external company portals, sign up/log in (Google or Naukri), and complete applications.

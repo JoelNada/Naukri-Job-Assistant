@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import queue
+import re
 import sys
 import threading
 import webbrowser
@@ -19,9 +20,10 @@ import config
 from core.applier import safe_apply_to_job
 from core.browser import human_delay, is_login_page_url, launch_debug_browser_for_login, open_browser
 from core.job_scraper import collect_jobs
-from core.notifier import _send_email, send_summary_notification
+import html
+from core.notifier import _send_email, build_skipped_external_sections, send_summary_notification
 from core.profile_refresher import refresh_profile
-from core.questionnaire import QuestionnaireSolver, extract_profile_and_keywords_from_resume
+from core.questionnaire import QuestionnaireSolver, extract_profile_and_keywords_from_resume, extract_resume_text
 from core.tracker import JobTracker
 
 ctk.set_appearance_mode("dark")
@@ -343,11 +345,14 @@ class NaukriAssistantApp(ctk.CTk):
         self.freshness_unit_var = ctk.StringVar(value="days")
         self.max_pages_var = ctk.StringVar(value="2")
         self.cdp_port_var = ctk.StringVar(value="9222")
+        self.resume_match_enabled_var = ctk.BooleanVar(value=False)
+        self.resume_match_threshold_var = ctk.StringVar(value="65")
 
         # Profile & Gemini
         self.gemini_key_var = ctk.StringVar()
         self.gemini_model_var = ctk.StringVar(value="gemini-3.8-flash")
         self.resume_path_var = ctk.StringVar()
+        self.resume_path_var.trace_add("write", lambda *_: self._update_resume_status_pill())
         self.stat_applied_var = ctk.StringVar(value="0")
         self.stat_dryrun_var = ctk.StringVar(value="0")
         self.stat_skipped_var = ctk.StringVar(value="0")
@@ -700,8 +705,14 @@ class NaukriAssistantApp(ctk.CTk):
         y1 = y0 + self.applied_list_frame.winfo_height()
         if not (x0 <= event.x_root <= x1 and y0 <= event.y_root <= y1):
             return None
+        if not getattr(event, "delta", 0):
+            return None
+        canvas = self.applied_list_frame._parent_canvas
+        bbox = canvas.bbox("all")
+        if bbox:
+            canvas.configure(scrollregion=bbox)
         step = -1 if event.delta > 0 else 1
-        self.applied_list_frame._parent_canvas.yview_scroll(step * 2, "units")
+        canvas.yview_scroll(step * 2, "units")
         return "break"
 
     def _refresh_applied_jobs(self) -> None:
@@ -738,14 +749,22 @@ class NaukriAssistantApp(ctk.CTk):
             title = str(job.get("title") or "Untitled Role")
             company = str(job.get("company") or "Unknown Company")
             status = str(job.get("status") or "")
+            reason = str(job.get("reason") or "")
             ts = str(job.get("timestamp") or "").replace("T", " ")
             url = str(job.get("url") or "")
+
+            match_m = re.search(r"(\d+)\s*%\s*match", reason, re.IGNORECASE)
+            match_badge = f"  •  {match_m.group(1)}% Match" if match_m else ""
 
             ctk.CTkLabel(
                 card, text=title, font=ctk.CTkFont(size=13, weight="bold"), anchor="w"
             ).grid(row=0, column=0, sticky="ew", padx=14, pady=(10, 2))
             ctk.CTkLabel(
-                card, text=f"{company}  •  {status}  •  {ts}", text_color="#94A3B8", font=ctk.CTkFont(size=11), anchor="w"
+                card,
+                text=f"{company}  •  {status}{match_badge}  •  {ts}",
+                text_color="#94A3B8",
+                font=ctk.CTkFont(size=11),
+                anchor="w",
             ).grid(row=1, column=0, sticky="ew", padx=14, pady=(0, 10))
 
             if url:
@@ -848,6 +867,34 @@ class NaukriAssistantApp(ctk.CTk):
                 ).pack(side="right")
             else:
                 ctk.CTkEntry(cell, textvariable=var, height=34, fg_color="#0F172A").pack(fill="x", pady=(4, 0))
+
+        # Resume Match Filter row
+        match_card = ctk.CTkFrame(page, fg_color="#1E293B", corner_radius=12)
+        match_card.pack(fill="x", padx=22, pady=(0, 14))
+        match_row = ctk.CTkFrame(match_card, fg_color="transparent")
+        match_row.pack(fill="x", padx=16, pady=12)
+        ctk.CTkSwitch(
+            match_row,
+            text="Filter by Resume Match",
+            variable=self.resume_match_enabled_var,
+            font=ctk.CTkFont(weight="bold"),
+        ).pack(side="left")
+        ctk.CTkLabel(match_row, text="Min %:", text_color="#94A3B8").pack(side="left", padx=(16, 6))
+        ctk.CTkEntry(
+            match_row,
+            textvariable=self.resume_match_threshold_var,
+            width=56,
+            height=30,
+            fg_color="#0F172A",
+        ).pack(side="left")
+        self.resume_status_pill = ctk.CTkLabel(
+            match_row,
+            text="⚠ No resume uploaded — match filter disabled",
+            text_color="#F59E0B",
+            font=ctk.CTkFont(size=12, weight="bold"),
+        )
+        self.resume_status_pill.pack(side="right")
+        self._update_resume_status_pill()
 
         ctk.CTkButton(page, text="Save Search Settings", height=38, command=self._save_settings).pack(
             anchor="e", padx=22, pady=(0, 20)
@@ -1014,6 +1061,8 @@ class NaukriAssistantApp(ctk.CTk):
         self.freshness_unit_var.set(unit if unit in ("days", "hours") else "days")
         self.max_pages_var.set(str(cfg.get("max_pages_per_query", 2)))
         self.cdp_port_var.set(str(cfg.get("cdp_port", 9222)))
+        self.resume_match_enabled_var.set(bool(cfg.get("resume_match_filter_enabled", False)))
+        self.resume_match_threshold_var.set(str(cfg.get("resume_match_threshold", 65)))
 
         self.gemini_key_var.set(str(cfg.get("gemini_api_key", "")))
         saved_model = str(cfg.get("gemini_model", "gemini-3.8-flash")).strip()
@@ -1057,6 +1106,8 @@ class NaukriAssistantApp(ctk.CTk):
             "headless": bool(self.headless_var.get()),
             "enable_profile_refresh": bool(self.refresh_var.get()),
             "cdp_port": _int(self.cdp_port_var.get(), 9222),
+            "resume_match_filter_enabled": bool(self.resume_match_enabled_var.get()),
+            "resume_match_threshold": max(0, min(100, _int(self.resume_match_threshold_var.get(), 65))),
             "local_browser_path": str(self.cfg.get("local_browser_path", "")),
             "resume_path": self.resume_path_var.get().strip(),
             "gemini_api_key": self.gemini_key_var.get().strip(),
@@ -1205,11 +1256,46 @@ class NaukriAssistantApp(ctk.CTk):
         self.status_badge.configure(text_color="#FBBF24")
         logging.info("Stop requested by user — finishing current step...")
 
+    def _update_resume_status_pill(self) -> None:
+        if not hasattr(self, "resume_status_pill"):
+            return
+        raw_path = (self.resume_path_var.get() or "").strip()
+        if raw_path and Path(raw_path).exists():
+            name = Path(raw_path).name
+            self.resume_status_pill.configure(
+                text=f"✓ Resume: {name}",
+                text_color="#10B981",
+            )
+        else:
+            self.resume_status_pill.configure(
+                text="⚠ No resume uploaded — match filter disabled",
+                text_color="#F59E0B",
+            )
+
     def _run_automation_worker(self) -> None:
         tracker = JobTracker()
         solver = QuestionnaireSolver()
+        config.RESUME_MATCH_FILTER_ENABLED = bool(self.resume_match_enabled_var.get())
+        try:
+            config.RESUME_MATCH_THRESHOLD = max(0, min(100, int(self.resume_match_threshold_var.get().strip() or 65)))
+        except ValueError:
+            config.RESUME_MATCH_THRESHOLD = 65
+        ui_resume = (self.resume_path_var.get() or "").strip()
+        active_resume_path = Path(ui_resume) if ui_resume else config.RESUME_PATH
+        resume_text = extract_resume_text(active_resume_path) if config.RESUME_MATCH_FILTER_ENABLED else ""
+        if config.RESUME_MATCH_FILTER_ENABLED:
+            logging.info(
+                "Resume Match Filter: ON (min=%d%%, resume=%s, chars=%d)",
+                config.RESUME_MATCH_THRESHOLD,
+                active_resume_path.name if active_resume_path else "none",
+                len(resume_text),
+            )
+        if config.RESUME_MATCH_FILTER_ENABLED and not resume_text.strip():
+            logging.warning("Resume match filter enabled, but no readable resume found; filter disabled for this run.")
         applied_jobs: list[dict[str, str]] = []
         skipped_external = 0
+        skipped_low_match = 0
+        skipped_external_jobs: list[tuple[str, str, str]] = []
         already_applied = 0
         failed_count = 0
         dry_run_count = 0
@@ -1250,7 +1336,15 @@ class NaukriAssistantApp(ctk.CTk):
                     if tracker.already_processed(job.job_id):
                         continue
 
-                    outcome = safe_apply_to_job(page, job, solver, dry_run=config.DRY_RUN)
+                    outcome = safe_apply_to_job(
+                        page,
+                        job,
+                        solver,
+                        dry_run=config.DRY_RUN,
+                        resume_text=resume_text,
+                        match_filter_enabled=config.RESUME_MATCH_FILTER_ENABLED,
+                        match_threshold=config.RESUME_MATCH_THRESHOLD,
+                    )
                     tracker.record_job(
                         job_id=job.job_id,
                         title=job.title,
@@ -1262,11 +1356,19 @@ class NaukriAssistantApp(ctk.CTk):
                     )
 
                     if outcome.status == "applied":
+                        if outcome.match_score is not None:
+                            logging.info("[%d%% Match] Applied: %s @ %s", outcome.match_score, job.title, job.company)
                         applied_jobs.append({"title": job.title, "company": job.company, "url": job.url})
                     elif outcome.status == "dry_run":
+                        if outcome.match_score is not None:
+                            logging.info("[%d%% Match] Dry-Run: %s @ %s", outcome.match_score, job.title, job.company)
                         dry_run_count += 1
                     elif outcome.status == "skipped_external":
                         skipped_external += 1
+                        skipped_external_jobs.append((job.title, job.company, job.url))
+                    elif outcome.status == "skipped_low_match":
+                        skipped_low_match += 1
+                        logging.info("[Low Match] Skipped %s @ %s (%s)", job.title, job.company, outcome.reason)
                     elif outcome.status == "already_applied_on_site":
                         already_applied += 1
                     else:
@@ -1274,7 +1376,7 @@ class NaukriAssistantApp(ctk.CTk):
 
                     self.after(
                         0,
-                        lambda a=len(applied_jobs), d=dry_run_count, s=(skipped_external + already_applied + failed_count): (
+                        lambda a=len(applied_jobs), d=dry_run_count, s=(skipped_external + skipped_low_match + already_applied + failed_count): (
                             self.stat_applied_var.set(str(a)),
                             self.stat_dryrun_var.set(str(d)),
                             self.stat_skipped_var.set(str(s)),
@@ -1305,9 +1407,31 @@ class NaukriAssistantApp(ctk.CTk):
                     lines.append("\nApplied Jobs:")
                     for j in applied_jobs:
                         lines.append(f"- {j['title']} @ {j['company']} ({j['url']})")
+                plain_skipped, html_skipped = build_skipped_external_sections(skipped_external_jobs)
+                body = "\n".join(lines) + plain_skipped
+
+                html_lines = [
+                    f"<p><strong>Run Date:</strong> {html.escape(datetime.now().strftime('%Y-%m-%d %H:%M'))}<br>"
+                    f"<strong>Applied:</strong> {len(applied_jobs)}<br>"
+                    f"<strong>Dry-Run Verified:</strong> {dry_run_count}<br>"
+                    f"<strong>Already Applied:</strong> {already_applied}<br>"
+                    f"<strong>External Skipped:</strong> {skipped_external}<br>"
+                    f"<strong>Failed/Skipped:</strong> {failed_count}</p>"
+                ]
+                if applied_jobs:
+                    items = "".join(
+                        f'<li><strong>{html.escape(j["title"])}</strong> @ {html.escape(j["company"])} — '
+                        f'<a href="{html.escape(j["url"], quote=True)}">Job Link</a></li>'
+                        for j in applied_jobs
+                    )
+                    html_lines.append(f"<p><strong>Applied Jobs:</strong></p><ul>{items}</ul>")
+                if html_skipped:
+                    html_lines.append(html_skipped)
+
                 send_summary_notification(
                     subject=f"Naukri Run Summary: {len(applied_jobs)} Applied",
-                    body="\n".join(lines),
+                    body=body,
+                    html_body="\n".join(html_lines),
                 )
         except Exception as exc:
             logging.exception("Automation run failed: %s", exc)

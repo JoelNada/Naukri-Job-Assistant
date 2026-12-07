@@ -12,6 +12,7 @@ import config
 from core.browser import human_delay, is_login_page_url
 from core.job_scraper import JobListing, is_external_apply_label
 from core.questionnaire import QuestionItem, QuestionnaireSolver
+from core.resume_matcher import extract_job_description_from_page, score_resume_job_match
 
 logger = logging.getLogger(__name__)
 
@@ -20,8 +21,9 @@ logger = logging.getLogger(__name__)
 class ApplyOutcome:
     """Result of attempting to apply to a single Naukri job."""
 
-    status: str  # "applied", "dry_run", "skipped_external", "skipped_unknown_question", "already_applied_on_site", "failed"
+    status: str  # "applied", "dry_run", "skipped_external", "skipped_low_match", "skipped_unknown_question", "already_applied_on_site", "failed"
     reason: str = ""
+    match_score: int | None = None
 
 
 def _find_apply_button(page: Page) -> tuple[Locator | None, str]:
@@ -360,12 +362,16 @@ def apply_to_job(
     solver: QuestionnaireSolver,
     *,
     dry_run: bool = False,
+    resume_text: str = "",
+    match_filter_enabled: bool = False,
+    match_threshold: int = 65,
 ) -> ApplyOutcome:
     """Open a job listing, skip external applications, and submit internal Naukri applies."""
     logger.info("Opening job %s: %s @ %s", job.job_id, job.title, job.company)
 
     # Listen for Naukri's background application submission API calls (/myapply/saveApply)
     applied_network = {"applied": False}
+    current_match_score: int | None = None
 
     def _on_response(response):
         try:
@@ -391,7 +397,9 @@ def apply_to_job(
                 page.wait_for_load_state("domcontentloaded", timeout=4_000)
             except Exception:
                 pass
-        return ApplyOutcome(status=status, reason=reason)
+        if current_match_score is not None and f"{current_match_score}%" not in reason:
+            reason = f"[{current_match_score}% Match] {reason}".strip()
+        return ApplyOutcome(status=status, reason=reason, match_score=current_match_score)
 
     try:
         try:
@@ -433,6 +441,30 @@ def apply_to_job(
         if is_external_apply_label(btn_text):
             logger.info("Skipping external job %s (%s)", job.job_id, btn_text)
             return settle_and_return("skipped_external", btn_text)
+
+        if match_filter_enabled and resume_text.strip():
+            jd_text = extract_job_description_from_page(page)
+            score, match_reason = score_resume_job_match(
+                resume_text=resume_text,
+                job_title=job.title,
+                job_company=job.company,
+                job_description=jd_text,
+            )
+            current_match_score = score
+            if score < match_threshold:
+                logger.info(
+                    "Skipping job %s (%s @ %s): %d%% match < %d%% (%s)",
+                    job.job_id,
+                    job.title,
+                    job.company,
+                    score,
+                    match_threshold,
+                    match_reason,
+                )
+                return settle_and_return(
+                    "skipped_low_match",
+                    f"{score}% match (< {match_threshold}%) — {match_reason}",
+                )
 
         if dry_run:
             logger.info("[DRY-RUN] Verified Direct Apply button ('%s') for job %s; not clicking final submit.", btn_text, job.job_id)
@@ -538,12 +570,23 @@ def safe_apply_to_job(
     solver: QuestionnaireSolver,
     *,
     dry_run: bool = False,
+    resume_text: str = "",
+    match_filter_enabled: bool = False,
+    match_threshold: int = 65,
 ) -> ApplyOutcome:
     """Wrapper around apply_to_job that catches all exceptions and returns a failed outcome."""
     import logging as _logging
     _log = _logging.getLogger(__name__)
     try:
-        return apply_to_job(page, job, solver, dry_run=dry_run)
+        return apply_to_job(
+            page,
+            job,
+            solver,
+            dry_run=dry_run,
+            resume_text=resume_text,
+            match_filter_enabled=match_filter_enabled,
+            match_threshold=match_threshold,
+        )
     except Exception as exc:
         _log.warning("Unhandled exception on job %s (%s @ %s): %s", job.job_id, job.title, job.company, exc)
         return ApplyOutcome(status="failed", reason=str(exc)[:200])
