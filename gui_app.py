@@ -23,7 +23,7 @@ from core.job_scraper import collect_jobs
 import html
 from core.notifier import _send_email, build_skipped_external_sections, send_summary_notification
 from core.profile_refresher import refresh_profile
-from core.questionnaire import QuestionnaireSolver, extract_profile_and_keywords_from_resume, extract_resume_text
+from core.questionnaire import QuestionnaireSolver, build_candidate_context, extract_profile_and_keywords_from_resume, extract_resume_text
 from core.tracker import JobTracker
 
 ctk.set_appearance_mode("dark")
@@ -1283,6 +1283,14 @@ class NaukriAssistantApp(ctk.CTk):
         ui_resume = (self.resume_path_var.get() or "").strip()
         active_resume_path = Path(ui_resume) if ui_resume else config.RESUME_PATH
         resume_text = extract_resume_text(active_resume_path) if config.RESUME_MATCH_FILTER_ENABLED else ""
+        if config.RESUME_MATCH_FILTER_ENABLED and not resume_text.strip():
+            resume_text = build_candidate_context("")
+            if resume_text.strip():
+                logging.info(
+                    "PDF '%s' has no selectable text; using saved Candidate Profile context (%d chars) for Resume Match Filter.",
+                    active_resume_path.name if active_resume_path else "none",
+                    len(resume_text),
+                )
         if config.RESUME_MATCH_FILTER_ENABLED:
             logging.info(
                 "Resume Match Filter: ON (min=%d%%, resume=%s, chars=%d)",
