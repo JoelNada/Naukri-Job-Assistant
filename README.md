@@ -5,23 +5,25 @@ A Windows desktop application for automating Naukri.com job search, profile refr
 ## Features
 
 - **Modern Dark Desktop UI** (`customtkinter`): Sidebar navigation, live KPI stat cards (*Applied*, *Dry-Run Verified*, *Skipped / Failed*, *Daily Cap*), and a **3-step First-Time Setup Wizard**.
-- **Local Browser CDP Integration**: Connects to your existing Chrome/Edge session via `--remote-debugging-port=9222` — no bundled Chromium binary required.
+- **Uses your own Chrome or Edge**: Runs in a separate browser profile over a private connection, with no debugging port and no bundled Chromium.
 - **Gemini AI Auto-Fill & Questionnaire Solver**:
   - Extracts candidate profile & search keywords directly from your `.pdf` or `.docx` resume (including scanned/Canva PDFs via Gemini).
   - Answers screening drawer questions (text, radio, checkbox, dropdown) using your profile and resume context.
   - Automatically handles resume upload prompts (clicking *"I'll do it later"* when present or uploading your resume file).
 - **Live Activity Log with `Ctrl+F` Find**: Search and jump through real-time logs with match highlighting (`Enter`, `Shift+Enter`, `Esc`).
-- **Dry-Run Mode & Daily Cap**: Safely test scraping and Direct Apply detection without submitting applications, and enforce daily application limits.
+- **Dry Run by Default & Daily Cap**: Dry run makes no changes on Naukri. Live runs ask for confirmation, and the cap applies across all runs in a day.
+- **Private by Design**: Your API key and email password are kept in Windows Credential Manager. Your Naukri password is never seen by the app.
+- **Honest Answers**: Salary, notice period and relocation questions are answered only from details you entered. Otherwise the job is skipped.
 - **Email Summaries**: Optional SMTP summary notifications after each run.
 
 ## Project Structure
 
 ```text
 ├── gui_app.py              # CustomTkinter desktop GUI & Setup Wizard
-├── main.py                 # CLI entry point (--dry-run, --limit, --headed, --skip-refresh)
+├── main.py                 # CLI entry point (--dry-run, --live, --limit, --headed, --skip-refresh)
 ├── config.py               # Runtime configuration, paths, and Gemini model options
 ├── core/
-│   ├── browser.py          # Chrome/Edge CDP launch, attach, and session verification
+│   ├── browser.py          # Chrome/Edge launch, login window, and session verification
 │   ├── job_scraper.py      # Naukri search pagination and job deduplication
 │   ├── applier.py          # Direct Apply & questionnaire drawer automation
 │   ├── questionnaire.py    # Resume text extraction & Gemini AI Q&A solver
@@ -45,10 +47,18 @@ A Windows desktop application for automating Naukri.com job search, profile refr
    ```powershell
    python gui_app.py
    ```
-3. **Or run via CLI (Dry-Run)**:
+3. **Or run via CLI**. Log in once with `python save_session.py`, then try a dry run. Add `--live` instead of `--dry-run` to submit real applications:
    ```powershell
    python main.py --dry-run --limit 2 --headed --skip-refresh
    ```
+
+## Running the Tests
+
+Tests use invented data and local mock pages. Google Chrome or Microsoft Edge must be installed.
+
+```powershell
+python -m unittest discover -t . -s tests
+```
 
 ## Building the Windows Installer
 

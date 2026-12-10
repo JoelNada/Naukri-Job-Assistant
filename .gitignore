@@ -19,6 +19,7 @@ logs/
 *.pdf
 *.docx
 *.log
+*.corrupt*
 
 # IDE / OS
 .vscode/

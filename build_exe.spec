@@ -4,7 +4,7 @@
 from PyInstaller.utils.hooks import collect_all
 
 playwright_datas, playwright_binaries, playwright_hidden = collect_all("playwright")
-stealth_datas, stealth_binaries, stealth_hidden = collect_all("playwright_stealth")
+keyring_datas, keyring_binaries, keyring_hidden = collect_all("keyring")
 genai_datas, genai_binaries, genai_hidden = collect_all("google.genai")
 pypdf_datas, pypdf_binaries, pypdf_hidden = collect_all("pypdf")
 ctk_datas, ctk_binaries, ctk_hidden = collect_all("customtkinter")
@@ -12,14 +12,14 @@ ctk_datas, ctk_binaries, ctk_hidden = collect_all("customtkinter")
 a = Analysis(
     ["gui_app.py"],
     pathex=[],
-    binaries=playwright_binaries + stealth_binaries + genai_binaries + pypdf_binaries + ctk_binaries,
-    datas=playwright_datas + stealth_datas + genai_datas + pypdf_datas + ctk_datas + [
+    binaries=playwright_binaries + keyring_binaries + genai_binaries + pypdf_binaries + ctk_binaries,
+    datas=playwright_datas + keyring_datas + genai_datas + pypdf_datas + ctk_datas + [
         ("assets/app_icon.ico", "assets"),
         ("assets/app_icon.png", "assets"),
     ],
     hiddenimports=[
         "playwright.sync_api",
-        "playwright_stealth",
+        "keyring.backends.Windows",
         "google.genai",
         "pypdf",
         "rapidfuzz",
@@ -27,7 +27,7 @@ a = Analysis(
         "PIL",
     ]
     + playwright_hidden
-    + stealth_hidden
+    + keyring_hidden
     + genai_hidden
     + pypdf_hidden
     + ctk_hidden,

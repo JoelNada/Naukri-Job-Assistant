@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from datetime import date, datetime
 from pathlib import Path
 
 import config
+
+logger = logging.getLogger(__name__)
+
+# Statuses that use up the daily cap. "unconfirmed" counts because it may have been submitted.
+CAP_STATUSES = {"applied", "unconfirmed"}
 
 TERMINAL_SKIP_STATUSES = {
     "applied",
@@ -33,7 +39,11 @@ class JobTracker:
             if isinstance(loaded, dict):
                 self.data["runs"] = loaded.get("runs", {}) if isinstance(loaded.get("runs"), dict) else {}
                 self.data["jobs"] = loaded.get("jobs", {}) if isinstance(loaded.get("jobs"), dict) else {}
-        except (json.JSONDecodeError, OSError):
+        except ValueError as exc:
+            # Keep the damaged file: the next save would otherwise overwrite the only copy.
+            backup = self.path.with_suffix(f".corrupt-{datetime.now():%Y%m%d%H%M%S}")
+            os.replace(self.path, backup)
+            logger.error("Job history could not be read (%s). It was kept as %s.", exc, backup.name)
             self.data = {"runs": {}, "jobs": {}}
 
     def save(self) -> None:
@@ -53,6 +63,9 @@ class JobTracker:
         record = self.data["jobs"].get(str(job_id))
         if not record:
             return False
+        # Older versions saved temporary blocks as permanent "external" skips.
+        if "403 access denied" in str(record.get("reason", "")).lower():
+            return False
         return record.get("status") in TERMINAL_SKIP_STATUSES
 
     def get_today_applied_count(self, day: str | None = None) -> int:
@@ -63,6 +76,14 @@ class JobTracker:
             if record.get("status") == "applied" and str(record.get("timestamp", "")).startswith(target_day):
                 count += 1
         return count
+
+    def get_today_cap_usage(self) -> int:
+        """Count today's applications against the cap, including ones that may have gone through."""
+        today = self.today_key()
+        return sum(
+            record.get("status") in CAP_STATUSES and str(record.get("timestamp", "")).startswith(today)
+            for record in self.data["jobs"].values()
+        )
 
     def get_jobs_by_day(self, day: str | None = None, status: str | None = "applied") -> list[dict]:
         """Return job records for the given YYYY-MM-DD day, optionally filtered by status."""
@@ -91,7 +112,7 @@ class JobTracker:
 
     def remaining_daily_quota(self, daily_cap: int | None = None) -> int:
         cap = config.DAILY_CAP if daily_cap is None else daily_cap
-        return max(0, cap - self.get_today_applied_count())
+        return max(0, cap - self.get_today_cap_usage())
 
     def has_completed_run_today(self, day: str | None = None) -> bool:
         """Return True when a live run already completed today (Task Scheduler guard)."""
@@ -138,6 +159,13 @@ class JobTracker:
         status: str,
         reason: str = "",
     ) -> None:
+        previous = self.data["jobs"].get(str(job_id), {})
+        if previous.get("status") == "unconfirmed" and status not in CAP_STATUSES:
+            # The earlier click may have gone through, so a retry must not give its quota back.
+            if status == "already_applied_on_site":
+                previous.update(status="applied", reason="Confirmed on Naukri after an earlier attempt")
+                self.save()
+            return
         self.data["jobs"][str(job_id)] = {
             "job_id": str(job_id),
             "title": title,

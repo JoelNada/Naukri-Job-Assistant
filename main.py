@@ -11,8 +11,8 @@ import time
 from collections import Counter
 
 import config
-from core.applier import safe_apply_to_job
-from core.browser import has_saved_profile, open_browser, verify_session
+from core.applier import BLOCKED_RUN_MESSAGE, BLOCKED_STREAK_LIMIT, safe_apply_to_job
+from core.browser import SessionExpiredError, SiteBlockedError, has_saved_profile, open_browser, verify_session
 from core.job_scraper import collect_jobs
 from core.notifier import build_skipped_external_sections, send_summary_notification, setup_logging
 from core.profile_refresher import refresh_profile
@@ -25,7 +25,9 @@ logger = logging.getLogger(__name__)
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Naukri Auto-Apply Local Background Service")
-    parser.add_argument("--dry-run", action="store_true", help="Test search, filtering, and forms without submitting.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true", help="Test search, filtering, and forms without submitting.")
+    mode.add_argument("--live", action="store_true", help="Submit real applications, overriding the saved dry-run setting.")
     parser.add_argument("--limit", type=int, default=None, help="Override max applications for this run.")
     parser.add_argument("--force", action="store_true", help="Run even if today's scheduled run already completed.")
     parser.add_argument("--login", action="store_true", help="Open visible browser for one-time Naukri login.")
@@ -43,7 +45,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.login:
         return 0 if run_interactive_login() else 1
 
-    dry_run = bool(args.dry_run or config.DRY_RUN)
+    dry_run = bool(args.dry_run or (config.DRY_RUN and not args.live))
     tracker = JobTracker()
 
     # Once-per-calendar-day guard for Task Scheduler (daily + unlock triggers)
@@ -81,11 +83,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         with open_browser(headless=headless) as (_context, page):
             if not verify_session(page):
-                msg = "Session expired — re-run `python save_session.py` to log in again."
-                logger.error(msg)
-                tracker.mark_run_completed(status="session_expired", dry_run=dry_run)
-                send_summary_notification("Naukri Auto-Apply: Session Expired", msg)
-                return 2
+                raise SessionExpiredError("Session expired — re-run `python save_session.py` to log in again.")
 
             if config.ENABLE_PROFILE_REFRESH and not args.skip_refresh:
                 refresh_profile(page, dry_run=dry_run)
@@ -101,6 +99,7 @@ def main(argv: list[str] | None = None) -> int:
             if config.RESUME_MATCH_FILTER_ENABLED and not resume_text.strip():
                 logger.warning("Resume match filter is enabled, but no readable resume was found at %s; filter disabled for this run.", config.RESUME_PATH)
             applied_or_tested = 0
+            blocked_streak = 0
             applied_jobs: list[tuple[str, str, str]] = []
             skipped_external_jobs: list[tuple[str, str, str]] = []
 
@@ -128,9 +127,14 @@ def main(argv: list[str] | None = None) -> int:
                     reason=outcome.reason,
                 )
 
-                if outcome.status in ("applied", "dry_run"):
+                blocked_streak = blocked_streak + 1 if outcome.status == "blocked" else 0
+                if blocked_streak >= BLOCKED_STREAK_LIMIT:
+                    raise SiteBlockedError(BLOCKED_RUN_MESSAGE)
+
+                if outcome.status in ("applied", "unconfirmed", "dry_run"):
                     applied_or_tested += 1
-                    applied_jobs.append((job.title, job.company, job.url))
+                    if outcome.status != "unconfirmed":
+                        applied_jobs.append((job.title, job.company, job.url))
                     if applied_or_tested < run_limit:
                         delay = random.uniform(2.0, 4.0) if dry_run else random.uniform(
                             config.MIN_DELAY_SECONDS, config.MAX_DELAY_SECONDS
@@ -141,6 +145,11 @@ def main(argv: list[str] | None = None) -> int:
                     skipped_external_jobs.append((job.title, job.company, job.url))
 
         tracker.mark_run_completed(status="completed", dry_run=dry_run)
+    except SessionExpiredError as exc:
+        logger.error("%s", exc)
+        tracker.mark_run_completed(status="session_expired", dry_run=dry_run)
+        send_summary_notification("Naukri Auto-Apply: Login Required", str(exc))
+        return 2
     except Exception as exc:
         logger.exception("Fatal error during Naukri Auto-Apply run: %s", exc)
         tracker.mark_run_completed(status="failed", dry_run=dry_run)

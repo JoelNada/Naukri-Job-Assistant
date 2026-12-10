@@ -17,8 +17,16 @@ import customtkinter as ctk
 from PIL import Image
 
 import config
-from core.applier import safe_apply_to_job
-from core.browser import human_delay, is_login_page_url, launch_debug_browser_for_login, open_browser
+from core.applier import BLOCKED_RUN_MESSAGE, BLOCKED_STREAK_LIMIT, safe_apply_to_job
+from core.browser import (
+    ProfileInUseError,
+    SessionExpiredError,
+    SiteBlockedError,
+    human_delay,
+    launch_login_browser,
+    open_browser,
+    verify_session,
+)
 from core.job_scraper import collect_jobs
 import html
 from core.notifier import _send_email, build_skipped_external_sections, send_summary_notification
@@ -212,7 +220,7 @@ class SetupWizardModal(ctk.CTkToplevel):
 
             ctk.CTkLabel(
                 self.body,
-                text="Your Naukri password is never stored or sent anywhere.\nOnce logged in, click 'Finish & Open App' to start applying!",
+                text="Your Naukri password is never stored or sent anywhere.\nOnce logged in, close the browser window and click 'Finish & Open App'.",
                 justify="left",
                 text_color="#94A3B8",
                 font=ctk.CTkFont(size=12),
@@ -251,7 +259,8 @@ class SetupWizardModal(ctk.CTkToplevel):
                 )
                 self.after(0, lambda: self._on_autofill_done(extracted))
             except Exception as exc:
-                self.after(0, lambda: self._on_autofill_err(str(exc)))
+                # Bind now: Python clears `exc` when this block ends, before Tk may run the callback.
+                self.after(0, lambda err=str(exc): self._on_autofill_err(err))
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -317,6 +326,15 @@ class NaukriAssistantApp(ctk.CTk):
         self._select_page("dashboard")
         self._poll_logs()
 
+        if config.SETTINGS_LOAD_FAILED:
+            self.after(
+                350,
+                lambda: messagebox.showwarning(
+                    "Settings Reset",
+                    "Your settings file was damaged, so safe defaults were loaded with Dry Run on.\n\n"
+                    "Check your settings before the next run. A copy was kept as user_config.corrupt.",
+                ),
+            )
         if self.is_first_launch:
             self.after(350, self._open_setup_wizard)
 
@@ -341,10 +359,9 @@ class NaukriAssistantApp(ctk.CTk):
 
         self.daily_cap_var = ctk.StringVar(value="25")
         self.exp_years_var = ctk.StringVar(value="3")
-        self.freshness_var = ctk.StringVar(value="7")
-        self.freshness_unit_var = ctk.StringVar(value="days")
+        self.freshness_var = ctk.StringVar(value="48")
+        self.freshness_unit_var = ctk.StringVar(value="hours")
         self.max_pages_var = ctk.StringVar(value="2")
-        self.cdp_port_var = ctk.StringVar(value="9222")
         self.resume_match_enabled_var = ctk.BooleanVar(value=False)
         self.resume_match_threshold_var = ctk.StringVar(value="65")
 
@@ -676,7 +693,7 @@ class NaukriAssistantApp(ctk.CTk):
         ctk.CTkOptionMenu(
             controls,
             variable=self.applied_status_var,
-            values=["applied", "all", "skipped_external", "already_applied_on_site"],
+            values=["applied", "unconfirmed", "all", "skipped_external", "already_applied_on_site"],
             width=165,
             command=lambda _v: self._refresh_applied_jobs(),
         ).pack(side="left", padx=(0, 14), pady=12)
@@ -848,7 +865,6 @@ class NaukriAssistantApp(ctk.CTk):
             ("Experience (Years)", self.exp_years_var),
             ("Job Freshness", None),
             ("Max Pages per Keyword", self.max_pages_var),
-            ("Chrome CDP Port", self.cdp_port_var),
         ]
         for idx, (label, var) in enumerate(fields):
             r, c = divmod(idx, 2)
@@ -1060,7 +1076,6 @@ class NaukriAssistantApp(ctk.CTk):
         unit = str(cfg.get("freshness_unit", "days")).strip().lower()
         self.freshness_unit_var.set(unit if unit in ("days", "hours") else "days")
         self.max_pages_var.set(str(cfg.get("max_pages_per_query", 2)))
-        self.cdp_port_var.set(str(cfg.get("cdp_port", 9222)))
         self.resume_match_enabled_var.set(bool(cfg.get("resume_match_filter_enabled", False)))
         self.resume_match_threshold_var.set(str(cfg.get("resume_match_threshold", 65)))
 
@@ -1095,9 +1110,9 @@ class NaukriAssistantApp(ctk.CTk):
             "search_queries": queries,
             "target_locations": locations,
             "experience_years": _int(self.exp_years_var.get(), 3),
-            "freshness_days": _int(self.freshness_var.get(), 7) if self.freshness_unit_var.get() == "days" else max(1, (_int(self.freshness_var.get(), 24) + 23) // 24),
+            "freshness_days": _int(self.freshness_var.get(), 7) if self.freshness_unit_var.get() == "days" else max(1, (_int(self.freshness_var.get(), 48) + 23) // 24),
             "freshness_unit": self.freshness_unit_var.get(),
-            "freshness_value": _int(self.freshness_var.get(), 7),
+            "freshness_value": _int(self.freshness_var.get(), 7 if self.freshness_unit_var.get() == "days" else 48),
             "max_pages_per_query": _int(self.max_pages_var.get(), 2),
             "daily_cap": _int(self.daily_cap_var.get(), 25),
             "min_delay_seconds": float(self.cfg.get("min_delay_seconds", 4.0)),
@@ -1105,7 +1120,6 @@ class NaukriAssistantApp(ctk.CTk):
             "dry_run": bool(self.dry_run_var.get()),
             "headless": bool(self.headless_var.get()),
             "enable_profile_refresh": bool(self.refresh_var.get()),
-            "cdp_port": _int(self.cdp_port_var.get(), 9222),
             "resume_match_filter_enabled": bool(self.resume_match_enabled_var.get()),
             "resume_match_threshold": max(0, min(100, _int(self.resume_match_threshold_var.get(), 65))),
             "local_browser_path": str(self.cfg.get("local_browser_path", "")),
@@ -1122,7 +1136,12 @@ class NaukriAssistantApp(ctk.CTk):
 
     def _save_settings(self, silent: bool = False) -> None:
         self.cfg = self._collect_config_from_ui()
-        config.save_user_config(self.cfg)
+        if not config.save_user_config(self.cfg):
+            messagebox.showwarning(
+                "Key Not Saved",
+                "Windows Credential Manager did not accept your API key or password.\n"
+                "It will work until you close the app, but you will need to enter it again.",
+            )
         if not silent:
             messagebox.showinfo("Settings Saved", f"Saved configuration to:\n{config.USER_CONFIG_FILE}")
 
@@ -1157,7 +1176,7 @@ class NaukriAssistantApp(ctk.CTk):
                 )
                 self.after(0, lambda: self._apply_extracted_resume_data(extracted, show_popup=True))
             except Exception as exc:
-                self.after(0, lambda: self._on_autofill_error(str(exc)))
+                self.after(0, lambda err=str(exc): self._on_autofill_error(err))
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -1199,18 +1218,16 @@ class NaukriAssistantApp(ctk.CTk):
     def _open_naukri_login(self) -> None:
         self._save_settings(silent=True)
         try:
-            ok, msg = launch_debug_browser_for_login()
-            if not ok:
-                messagebox.showerror("Browser Launch Error", msg)
-                return
-            logging.info("Opened Naukri login browser on CDP port %d. Please log in, then click Start.", config.CDP_PORT)
+            launch_login_browser()
             messagebox.showinfo(
                 "Naukri Login Opened",
                 "Your local Chrome/Edge browser has opened to Naukri.com.\n\n"
                 "1. Log in to your Naukri account.\n"
-                "2. Keep the window open or close it — your session is saved.\n"
+                "2. Close that browser window. Your session stays saved.\n"
                 "3. Click '2. Start Applying' when ready.",
             )
+        except ProfileInUseError as exc:
+            messagebox.showinfo("Browser Already Open", str(exc))
         except Exception as exc:
             messagebox.showerror("Browser Launch Error", str(exc))
 
@@ -1235,6 +1252,18 @@ class NaukriAssistantApp(ctk.CTk):
         if not config.SEARCH_QUERIES:
             messagebox.showwarning("No Keywords", "Please enter at least one job search keyword in 'Search & Limits'.")
             return
+        if not config.DRY_RUN:
+            remaining = JobTracker().remaining_daily_quota(config.DAILY_CAP)
+            if remaining <= 0:
+                messagebox.showinfo("Daily Cap Reached", f"You have reached today's cap of {config.DAILY_CAP} applications.")
+                return
+            if not messagebox.askyesno(
+                "Submit Real Applications?",
+                f"Dry Run is off. This will submit up to {remaining} real application(s) on Naukri.\n\nContinue?",
+                icon="warning",
+                default="no",
+            ):
+                return
 
         self.stop_event.clear()
         self.stat_applied_var.set("0")
@@ -1247,7 +1276,7 @@ class NaukriAssistantApp(ctk.CTk):
         self.status_badge.configure(text_color="#4ADE80")
         self._select_page("dashboard")
 
-        self.worker_thread = threading.Thread(target=self._run_automation_worker, daemon=True)
+        self.worker_thread = threading.Thread(target=self._run_worker, daemon=True)
         self.worker_thread.start()
 
     def _stop_run(self) -> None:
@@ -1271,6 +1300,18 @@ class NaukriAssistantApp(ctk.CTk):
                 text="⚠ No resume uploaded — match filter disabled",
                 text_color="#F59E0B",
             )
+
+    def _run_worker(self) -> None:
+        """Run the automation and always re-enable the Start button, whatever goes wrong."""
+        try:
+            self._run_automation_worker()
+        except (SessionExpiredError, SiteBlockedError, ProfileInUseError) as exc:
+            logging.error("%s", exc)
+            self.after(0, lambda msg=str(exc): messagebox.showwarning("Run Stopped", msg))
+        except Exception as exc:
+            logging.exception("Automation run failed: %s", exc)
+        finally:
+            self.after(0, self._on_run_finished)
 
     def _run_automation_worker(self) -> None:
         tracker = JobTracker()
@@ -1307,144 +1348,151 @@ class NaukriAssistantApp(ctk.CTk):
         already_applied = 0
         failed_count = 0
         dry_run_count = 0
+        unconfirmed_count = 0
+        blocked_streak = 0
+        # Settings can be edited while a run is active, so this run keeps the mode it was started in.
+        dry_run = config.DRY_RUN
+        run_limit = config.DAILY_CAP if dry_run else tracker.remaining_daily_quota(config.DAILY_CAP)
 
-        try:
-            logging.info("=== Starting Naukri Automation Run (dry_run=%s, limit=%d) ===", config.DRY_RUN, config.DAILY_CAP)
-            with open_browser(headless=config.HEADLESS) as (_context, page):
-                page.goto(config.NAUKRI_HOME_URL, wait_until="domcontentloaded", timeout=30_000)
-                human_delay(1.5, 2.5)
-                if is_login_page_url(page.url):
-                    logging.error("Not logged in to Naukri. Click '1. Open Naukri Login' first.")
-                    return
+        logging.info("=== Starting Naukri Automation Run (dry_run=%s, limit=%d) ===", dry_run, run_limit)
+        with open_browser(headless=config.HEADLESS) as (_context, page):
+            if not verify_session(page):
+                raise SessionExpiredError("You are not logged in to Naukri. Click '1. Open Naukri Login' first.")
 
-                if config.ENABLE_PROFILE_REFRESH and not self.stop_event.is_set():
-                    try:
-                        refresh_profile(page)
-                    except Exception as exc:
-                        logging.warning("Profile refresh skipped due to error: %s", exc)
+            if config.ENABLE_PROFILE_REFRESH and not self.stop_event.is_set():
+                try:
+                    refresh_profile(page, dry_run=dry_run)
+                except Exception as exc:
+                    logging.warning("Profile refresh skipped due to error: %s", exc)
 
-                if self.stop_event.is_set():
-                    return
+            if self.stop_event.is_set():
+                return
 
-                jobs = collect_jobs(
-                    page,
-                    queries=config.SEARCH_QUERIES,
-                    locations=config.TARGET_LOCATIONS,
-                    max_pages_per_query=config.MAX_PAGES_PER_QUERY,
-                )
-                logging.info("Scraped %d unique job(s).", len(jobs))
-
-                for job in jobs:
-                    if self.stop_event.is_set():
-                        logging.info("Run stopped by user.")
-                        break
-                    if len(applied_jobs) + dry_run_count >= config.DAILY_CAP:
-                        logging.info("Reached daily cap (%d).", config.DAILY_CAP)
-                        break
-                    if tracker.already_processed(job.job_id):
-                        continue
-
-                    outcome = safe_apply_to_job(
-                        page,
-                        job,
-                        solver,
-                        dry_run=config.DRY_RUN,
-                        resume_text=resume_text,
-                        match_filter_enabled=config.RESUME_MATCH_FILTER_ENABLED,
-                        match_threshold=config.RESUME_MATCH_THRESHOLD,
-                    )
-                    tracker.record_job(
-                        job_id=job.job_id,
-                        title=job.title,
-                        company=job.company,
-                        url=job.url,
-                        query=job.query,
-                        status=outcome.status,
-                        reason=outcome.reason,
-                    )
-
-                    if outcome.status == "applied":
-                        if outcome.match_score is not None:
-                            logging.info("[%d%% Match] Applied: %s @ %s", outcome.match_score, job.title, job.company)
-                        applied_jobs.append({"title": job.title, "company": job.company, "url": job.url})
-                    elif outcome.status == "dry_run":
-                        if outcome.match_score is not None:
-                            logging.info("[%d%% Match] Dry-Run: %s @ %s", outcome.match_score, job.title, job.company)
-                        dry_run_count += 1
-                    elif outcome.status == "skipped_external":
-                        skipped_external += 1
-                        skipped_external_jobs.append((job.title, job.company, job.url))
-                    elif outcome.status == "skipped_low_match":
-                        skipped_low_match += 1
-                        logging.info("[Low Match] Skipped %s @ %s (%s)", job.title, job.company, outcome.reason)
-                    elif outcome.status == "already_applied_on_site":
-                        already_applied += 1
-                    else:
-                        failed_count += 1
-
-                    self.after(
-                        0,
-                        lambda a=len(applied_jobs), d=dry_run_count, s=(skipped_external + skipped_low_match + already_applied + failed_count): (
-                            self.stat_applied_var.set(str(a)),
-                            self.stat_dryrun_var.set(str(d)),
-                            self.stat_skipped_var.set(str(s)),
-                        ),
-                    )
-
-                    human_delay(config.MIN_DELAY_SECONDS, config.MAX_DELAY_SECONDS)
-
-            logging.info(
-                "=== Run Finished | Applied: %d | Dry-Run: %d | Already Applied: %d | External Skipped: %d | Failed/Skipped: %d ===",
-                len(applied_jobs),
-                dry_run_count,
-                already_applied,
-                skipped_external,
-                failed_count,
+            jobs = collect_jobs(
+                page,
+                queries=config.SEARCH_QUERIES,
+                locations=config.TARGET_LOCATIONS,
+                max_pages_per_query=config.MAX_PAGES_PER_QUERY,
             )
+            logging.info("Scraped %d unique job(s).", len(jobs))
 
-            if config.SMTP_USER and config.SMTP_PASSWORD and config.NOTIFY_EMAIL_TO:
-                lines = [
-                    f"Run Date: {datetime.now().strftime('%Y-%m-%d %H:%M')}",
-                    f"Applied: {len(applied_jobs)}",
-                    f"Dry-Run Verified: {dry_run_count}",
-                    f"Already Applied: {already_applied}",
-                    f"External Skipped: {skipped_external}",
-                    f"Failed/Skipped: {failed_count}",
-                ]
-                if applied_jobs:
-                    lines.append("\nApplied Jobs:")
-                    for j in applied_jobs:
-                        lines.append(f"- {j['title']} @ {j['company']} ({j['url']})")
-                plain_skipped, html_skipped = build_skipped_external_sections(skipped_external_jobs)
-                body = "\n".join(lines) + plain_skipped
+            for job in jobs:
+                if self.stop_event.is_set():
+                    logging.info("Run stopped by user.")
+                    break
+                if len(applied_jobs) + unconfirmed_count + dry_run_count >= run_limit:
+                    logging.info("Reached this run's limit (%d).", run_limit)
+                    break
+                if tracker.already_processed(job.job_id):
+                    continue
 
-                html_lines = [
-                    f"<p><strong>Run Date:</strong> {html.escape(datetime.now().strftime('%Y-%m-%d %H:%M'))}<br>"
-                    f"<strong>Applied:</strong> {len(applied_jobs)}<br>"
-                    f"<strong>Dry-Run Verified:</strong> {dry_run_count}<br>"
-                    f"<strong>Already Applied:</strong> {already_applied}<br>"
-                    f"<strong>External Skipped:</strong> {skipped_external}<br>"
-                    f"<strong>Failed/Skipped:</strong> {failed_count}</p>"
-                ]
-                if applied_jobs:
-                    items = "".join(
-                        f'<li><strong>{html.escape(j["title"])}</strong> @ {html.escape(j["company"])} — '
-                        f'<a href="{html.escape(j["url"], quote=True)}">Job Link</a></li>'
-                        for j in applied_jobs
-                    )
-                    html_lines.append(f"<p><strong>Applied Jobs:</strong></p><ul>{items}</ul>")
-                if html_skipped:
-                    html_lines.append(html_skipped)
-
-                send_summary_notification(
-                    subject=f"Naukri Run Summary: {len(applied_jobs)} Applied",
-                    body=body,
-                    html_body="\n".join(html_lines),
+                outcome = safe_apply_to_job(
+                    page,
+                    job,
+                    solver,
+                    dry_run=dry_run,
+                    resume_text=resume_text,
+                    match_filter_enabled=config.RESUME_MATCH_FILTER_ENABLED,
+                    match_threshold=config.RESUME_MATCH_THRESHOLD,
                 )
-        except Exception as exc:
-            logging.exception("Automation run failed: %s", exc)
-        finally:
-            self.after(0, self._on_run_finished)
+                tracker.record_job(
+                    job_id=job.job_id,
+                    title=job.title,
+                    company=job.company,
+                    url=job.url,
+                    query=job.query,
+                    status=outcome.status,
+                    reason=outcome.reason,
+                )
+
+                blocked_streak = blocked_streak + 1 if outcome.status == "blocked" else 0
+                if blocked_streak >= BLOCKED_STREAK_LIMIT:
+                    raise SiteBlockedError(BLOCKED_RUN_MESSAGE)
+
+                if outcome.status == "applied":
+                    if outcome.match_score is not None:
+                        logging.info("[%d%% Match] Applied: %s @ %s", outcome.match_score, job.title, job.company)
+                    applied_jobs.append({"title": job.title, "company": job.company, "url": job.url})
+                elif outcome.status == "dry_run":
+                    if outcome.match_score is not None:
+                        logging.info("[%d%% Match] Dry-Run: %s @ %s", outcome.match_score, job.title, job.company)
+                    dry_run_count += 1
+                elif outcome.status == "skipped_external":
+                    skipped_external += 1
+                    skipped_external_jobs.append((job.title, job.company, job.url))
+                elif outcome.status == "skipped_low_match":
+                    skipped_low_match += 1
+                    logging.info("[Low Match] Skipped %s @ %s (%s)", job.title, job.company, outcome.reason)
+                elif outcome.status == "already_applied_on_site":
+                    already_applied += 1
+                elif outcome.status == "unconfirmed":
+                    unconfirmed_count += 1
+                    logging.warning("Not confirmed, please check on Naukri: %s @ %s", job.title, job.company)
+                else:
+                    failed_count += 1
+
+                self.after(
+                    0,
+                    lambda a=len(applied_jobs), d=dry_run_count, s=(skipped_external + skipped_low_match + already_applied + unconfirmed_count + failed_count): (
+                        self.stat_applied_var.set(str(a)),
+                        self.stat_dryrun_var.set(str(d)),
+                        self.stat_skipped_var.set(str(s)),
+                    ),
+                )
+
+                human_delay(config.MIN_DELAY_SECONDS, config.MAX_DELAY_SECONDS)
+
+        logging.info(
+            "=== Run Finished | Applied: %d | Not Confirmed: %d | Dry-Run: %d | Already Applied: %d | External Skipped: %d | Failed/Skipped: %d ===",
+            len(applied_jobs),
+            unconfirmed_count,
+            dry_run_count,
+            already_applied,
+            skipped_external,
+            failed_count,
+        )
+
+        if config.SMTP_USER and config.SMTP_PASSWORD and config.NOTIFY_EMAIL_TO:
+            lines = [
+                f"Run Date: {datetime.now().strftime('%Y-%m-%d %H:%M')}",
+                f"Applied: {len(applied_jobs)}",
+                f"Not Confirmed (check on Naukri): {unconfirmed_count}",
+                f"Dry-Run Verified: {dry_run_count}",
+                f"Already Applied: {already_applied}",
+                f"External Skipped: {skipped_external}",
+                f"Failed/Skipped: {failed_count}",
+            ]
+            if applied_jobs:
+                lines.append("\nApplied Jobs:")
+                for j in applied_jobs:
+                    lines.append(f"- {j['title']} @ {j['company']} ({j['url']})")
+            plain_skipped, html_skipped = build_skipped_external_sections(skipped_external_jobs)
+            body = "\n".join(lines) + plain_skipped
+
+            html_lines = [
+                f"<p><strong>Run Date:</strong> {html.escape(datetime.now().strftime('%Y-%m-%d %H:%M'))}<br>"
+                f"<strong>Applied:</strong> {len(applied_jobs)}<br>"
+                f"<strong>Not Confirmed (check on Naukri):</strong> {unconfirmed_count}<br>"
+                f"<strong>Dry-Run Verified:</strong> {dry_run_count}<br>"
+                f"<strong>Already Applied:</strong> {already_applied}<br>"
+                f"<strong>External Skipped:</strong> {skipped_external}<br>"
+                f"<strong>Failed/Skipped:</strong> {failed_count}</p>"
+            ]
+            if applied_jobs:
+                items = "".join(
+                    f'<li><strong>{html.escape(j["title"])}</strong> @ {html.escape(j["company"])} — '
+                    f'<a href="{html.escape(j["url"], quote=True)}">Job Link</a></li>'
+                    for j in applied_jobs
+                )
+                html_lines.append(f"<p><strong>Applied Jobs:</strong></p><ul>{items}</ul>")
+            if html_skipped:
+                html_lines.append(html_skipped)
+
+            send_summary_notification(
+                subject=f"Naukri Run Summary: {len(applied_jobs)} Applied",
+                body=body,
+                html_body="\n".join(html_lines),
+            )
 
     def _on_run_finished(self) -> None:
         self.start_btn.configure(state="normal")

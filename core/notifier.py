@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 import logging
 import smtplib
+import ssl
 import sys
 from datetime import date
 from email.message import EmailMessage
@@ -55,7 +56,7 @@ def _send_email(subject: str, body: str, html_body: str | None = None) -> None:
         msg.add_alternative(html_body, subtype="html")
 
     with smtplib.SMTP(config.SMTP_HOST, config.SMTP_PORT, timeout=20) as smtp:
-        smtp.starttls()
+        smtp.starttls(context=ssl.create_default_context())
         smtp.login(config.SMTP_USER, config.SMTP_PASSWORD)
         smtp.send_message(msg)
     logger.info("Sent summary email to %s", config.NOTIFY_EMAIL_TO)
