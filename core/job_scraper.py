@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
+from typing import Callable
 
 from playwright.sync_api import Page
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
@@ -205,6 +206,7 @@ def collect_jobs(
     locations: list[str] | None = None,
     *,
     max_pages_per_query: int | None = None,
+    should_stop: Callable[[], bool] = lambda: False,
 ) -> list[JobListing]:
     """Iterate configured search queries and paginate to collect unique job listings."""
     search_queries = queries or config.SEARCH_QUERIES
@@ -219,6 +221,8 @@ def collect_jobs(
     searches = [(query, city) for query in search_queries for city in target_locations or [""]]
     for query, city in searches:
         for page_num in range(1, max_pages_per_query + 1):
+            if should_stop():
+                return collected
             logger.info("Searching Naukri [%s | %s | page %d]", query, city or "any city", page_num)
             response = None
             if page_num == 1:

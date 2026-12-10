@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import json
 import ssl
 import tempfile
@@ -12,8 +13,10 @@ from unittest.mock import patch
 
 import config
 from core import notifier, questionnaire
+from core.job_export import export_jobs_csv
 from core.job_scraper import build_search_url, extract_job_id_from_url, is_external_apply_label, parse_posted_age_hours
 from core.questionnaire import QuestionItem, QuestionnaireSolver, ResolutionResult, _match_option
+from core.resume_matcher import _fallback_keyword_score
 from core.secret_store import get_secret
 from core.tracker import JobTracker
 from tests import MEMORY_KEYRING
@@ -120,6 +123,36 @@ class TestSettings(unittest.TestCase):
         config.LEGACY_SESSION_FILE.write_text("{}", encoding="utf-8")
         config.ensure_runtime_dirs()
         self.assertFalse(config.LEGACY_SESSION_FILE.exists())
+
+
+class TestExport(unittest.TestCase):
+    def test_csv_is_readable_in_excel_and_safe(self) -> None:
+        path = config.DATA_DIR / "out.csv"
+        config.ensure_runtime_dirs()
+        job = {"job_id": "1", "title": '=HYPERLINK("x")', "company": "Café", "status": "skipped_low_match", "reason": "40% match (< 65%)"}
+        export_jobs_csv([job], path)
+        self.assertTrue(path.read_bytes().startswith(b"\xef\xbb\xbf"))
+        with open(path, encoding="utf-8-sig", newline="") as fh:
+            row = next(csv.DictReader(fh))
+        self.assertEqual((row["Title"], row["Company"], row["Status"], row["Match"]), ("'=HYPERLINK(\"x\")", "Café", "Low match", "40%"))
+
+
+class TestMatchWithoutAi(unittest.TestCase):
+    RESUME = "Asha Test. Python developer, 4 years. Skills: Python, Django, FastAPI, PostgreSQL, Docker, AWS."
+    PROSE = "We are hiring. You will build and maintain services with Python and Django, deploy with Docker on AWS, and mentor others."
+
+    def test_suitable_and_unsuitable_candidates(self) -> None:
+        skills = "Key Skills: Python, Django, Rest Api, PostgreSQL, Docker, AWS, Git\n"
+        nursing = "Key Skills: Patient Care, ICU, Nursing, Medication\n"
+        for title, jd, suitable in [
+            ("Python Developer", skills + self.PROSE, True),
+            ("Python Developer", self.PROSE, True),
+            ("Staff Nurse", nursing + "Care for patients in our hospital.", False),
+            ("Java Architect", "Key Skills: Java, Spring Boot, Kafka, Microservices, AWS\n" + "Lead Java teams.", False),
+        ]:
+            with self.subTest(title=title, jd=jd[:20]):
+                score, _reason = _fallback_keyword_score(self.RESUME, title, jd)
+                self.assertEqual(score >= 65, suitable, score)
 
 
 class TestEmail(unittest.TestCase):

@@ -24,6 +24,7 @@ A Windows desktop application for automating Naukri.com job search, profile refr
 ├── config.py               # Runtime configuration, paths, and Gemini model options
 ├── core/
 │   ├── browser.py          # Chrome/Edge launch, login window, and session verification
+│   ├── job_export.py       # Job history labels and CSV export
 │   ├── job_scraper.py      # Naukri search pagination and job deduplication
 │   ├── applier.py          # Direct Apply & questionnaire drawer automation
 │   ├── questionnaire.py    # Resume text extraction & Gemini AI Q&A solver

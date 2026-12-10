@@ -22,11 +22,12 @@ class TestGui(unittest.TestCase):
             path.unlink(missing_ok=True)
             self.addCleanup(path.unlink, missing_ok=True)
         config.save_user_config({**config.get_default_user_config(), "dry_run": True, "daily_cap": 2})
+        self.enterContext(patch.object(config, "apply_user_config", self.apply_without_delays(config.apply_user_config)))
         root = logging.getLogger()
         self.addCleanup(setattr, root, "handlers", list(root.handlers))
         self.jobs = [JobListing(str(i), "Dev", "Acme", "", "", "https://www.naukri.com/x", "q") for i in range(9)]
         self.mocks = {}
-        for name in ("messagebox", "open_browser", "verify_session", "refresh_profile", "collect_jobs", "safe_apply_to_job", "human_delay"):
+        for name in ("messagebox", "open_browser", "verify_session", "refresh_profile", "collect_jobs", "safe_apply_to_job"):
             patcher = patch.object(gui_app, name)
             self.mocks[name] = patcher.start()
             self.addCleanup(patcher.stop)
@@ -37,6 +38,14 @@ class TestGui(unittest.TestCase):
         self.mocks["safe_apply_to_job"].side_effect = lambda *_a, dry_run, **_k: ApplyOutcome("dry_run" if dry_run else "applied")
         self.app = gui_app.NaukriAssistantApp()
         self.addCleanup(self.app.destroy)
+
+    @staticmethod
+    def apply_without_delays(original):
+        def apply(cfg) -> None:
+            original(cfg)
+            config.MIN_DELAY_SECONDS = config.MAX_DELAY_SECONDS = 0.0
+
+        return apply
 
     def drive(self, action, done) -> None:
         """Run the real Tk main loop: start `action`, then wait until `done` returns True."""
@@ -97,6 +106,88 @@ class TestGui(unittest.TestCase):
     def test_start_button_recovers_from_any_error(self) -> None:
         with patch.object(gui_app, "QuestionnaireSolver", side_effect=RuntimeError("boom")):
             self.run_once()
+
+    def test_stop_interrupts_the_wait_between_jobs(self) -> None:
+        started = []
+
+        def apply(*_a, **_k) -> ApplyOutcome:
+            config.MIN_DELAY_SECONDS = config.MAX_DELAY_SECONDS = 60.0
+            started.append(time.monotonic())
+            self.app.after(200, self.app.stop_btn.invoke)
+            return ApplyOutcome("dry_run")
+
+        self.mocks["safe_apply_to_job"].side_effect = apply
+        self.run_once()
+        self.assertEqual(len(started), 1)
+        self.assertLess(time.monotonic() - started[0], 5)
+
+    def test_invalid_numbers_are_refused_not_replaced(self) -> None:
+        warn = self.mocks["messagebox"].showwarning
+        for var, bad in [("daily_cap_var", "abc"), ("smtp_port_var", "99999"), ("exp_years_var", "-3"), ("freshness_var", "")]:
+            with self.subTest(var=var):
+                warn.reset_mock()
+                field = getattr(self.app, var)
+                good = field.get()
+                field.set(bad)
+                self.run_once()
+                warn.assert_called_once()
+                self.mocks["open_browser"].assert_not_called()
+                field.set(good)
+        self.assertTrue(self.app._save_settings(silent=True))
+
+    def test_slow_mail_server_does_not_freeze_the_window(self) -> None:
+        self.app.smtp_user_var.set("a@example.com")
+        self.app.smtp_pass_var.set("FAKE")
+        self.app.notify_to_var.set("b@example.com")
+        ticks = []
+
+        def tick() -> None:
+            ticks.append(1)
+            self.app.after(20, tick)
+
+        with patch.object(gui_app, "_send_email", side_effect=lambda **_k: time.sleep(1)):
+            self.app.after(0, tick)
+            self.drive(self.app.test_email_btn.invoke, lambda: self.mocks["messagebox"].showinfo.called)
+        self.assertGreater(len(ticks), 10)
+
+    def test_wizard_does_not_return_after_being_skipped(self) -> None:
+        config.USER_CONFIG_FILE.unlink()
+        wizard = gui_app.SetupWizardModal(self.app)
+        self.mocks["messagebox"].askyesno.return_value = False
+        wizard.next_btn.invoke()
+        self.assertEqual(wizard.step, 0, "an empty key needs a decision")
+        wizard._finish()
+        self.assertTrue(config.USER_CONFIG_FILE.exists())
+
+    def test_job_list_is_fast_and_filters(self) -> None:
+        tracker = JobTracker()
+        for i in range(2000):
+            tracker.data["jobs"][str(i)] = {
+                "job_id": str(i), "title": f"Dev {i}", "company": "Acme", "url": "https://www.naukri.com/x",
+                "status": "failed" if i % 2 else "applied", "reason": "[72% Match] ok",
+                "timestamp": f"2026-01-0{i % 5 + 1}T10:00:00",
+            }  # fmt: skip
+        tracker.save()
+        self.app.applied_day_var.set(gui_app.ALL_DATES)
+        self.app.applied_status_var.set("Failed")
+        start = time.monotonic()
+        self.app._refresh_applied_jobs()
+        self.app.update_idletasks()
+        self.assertLess(time.monotonic() - start, 3)
+        rows = self.app.applied_table.get_children()
+        self.assertEqual(len(rows), 1000)
+        self.assertEqual(self.app.applied_table.set(rows[0], "match"), "72%")
+
+    def test_export_to_a_locked_file_is_reported(self) -> None:
+        JobTracker().record_job(job_id="1", title="Dev", company="A", url="u", query="q", status="applied")
+        with patch.object(gui_app.filedialog, "asksaveasfilename", return_value=str(config.DATA_DIR)):
+            self.app._export_applied_csv()
+        self.mocks["messagebox"].showerror.assert_called_once()
+
+    def test_log_file_is_written(self) -> None:
+        logging.getLogger().warning("log-file-check")
+        logs = "".join(p.read_text(encoding="utf-8") for p in config.LOGS_DIR.glob("*.log"))
+        self.assertIn("log-file-check", logs)
 
     def test_autofill_errors_are_always_shown(self) -> None:
         self.app.resume_path_var.set(str(Path(__file__)))

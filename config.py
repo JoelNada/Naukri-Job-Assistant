@@ -209,7 +209,7 @@ def apply_user_config(cfg: dict[str, Any]) -> None:
     if "resume_match_filter_enabled" in cfg:
         RESUME_MATCH_FILTER_ENABLED = bool(cfg["resume_match_filter_enabled"])
     if "resume_match_threshold" in cfg:
-        RESUME_MATCH_THRESHOLD = max(0, min(100, int(cfg["resume_match_threshold"] or 65)))
+        RESUME_MATCH_THRESHOLD = max(0, min(100, int(cfg["resume_match_threshold"])))
     if "gemini_api_key" in cfg:
         GEMINI_API_KEY = str(cfg["gemini_api_key"] or "").strip()
     if "gemini_model" in cfg and str(cfg["gemini_model"] or "").strip():

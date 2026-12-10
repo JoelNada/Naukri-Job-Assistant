@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import logging
 import queue
-import re
+import random
 import sys
 import threading
+import tkinter as tk
 import webbrowser
 from datetime import datetime
 from pathlib import Path
-from tkinter import filedialog, messagebox
-from typing import Any
+from tkinter import filedialog, messagebox, ttk
+from typing import Any, Callable
 
 import customtkinter as ctk
 from PIL import Image
@@ -22,20 +23,23 @@ from core.browser import (
     ProfileInUseError,
     SessionExpiredError,
     SiteBlockedError,
-    human_delay,
     launch_login_browser,
     open_browser,
     verify_session,
 )
+from core.job_export import STATUS_LABELS, export_jobs_csv, match_percent, status_label
 from core.job_scraper import collect_jobs
 import html
-from core.notifier import _send_email, build_skipped_external_sections, send_summary_notification
+from core.notifier import _send_email, build_skipped_external_sections, create_file_handler, send_summary_notification
 from core.profile_refresher import refresh_profile
 from core.questionnaire import QuestionnaireSolver, build_candidate_context, extract_profile_and_keywords_from_resume, extract_resume_text
 from core.tracker import JobTracker
 
 ctk.set_appearance_mode("dark")
 ctk.set_default_color_theme("blue")
+
+ALL_DATES = "All dates"
+ALL_STATUSES = "All statuses"
 
 
 def _resource_path(relative: str) -> Path:
@@ -45,6 +49,10 @@ def _resource_path(relative: str) -> Path:
     if candidate.exists():
         return candidate
     return Path(__file__).resolve().parent / relative
+
+
+class SettingsError(ValueError):
+    """A setting on screen is not valid; the message is shown to the user."""
 
 
 class QueueLogHandler(logging.Handler):
@@ -73,6 +81,7 @@ class SetupWizardModal(ctk.CTkToplevel):
         self.resizable(False, False)
         self.transient(parent)
         self.grab_set()
+        self.protocol("WM_DELETE_WINDOW", self._finish)
 
         ico_path = _resource_path("assets/app_icon.ico")
         if ico_path.exists():
@@ -121,7 +130,7 @@ class SetupWizardModal(ctk.CTkToplevel):
             fg_color="transparent",
             border_width=1,
             border_color="#475569",
-            command=self.destroy,
+            command=self._finish,
         ).pack(side="left", padx=(10, 0))
 
         self.next_btn = ctk.CTkButton(footer, text="Next ->", width=130, command=self._next_step)
@@ -265,19 +274,22 @@ class SetupWizardModal(ctk.CTkToplevel):
         threading.Thread(target=_worker, daemon=True).start()
 
     def _on_autofill_done(self, data: dict[str, Any]) -> None:
+        if not self.winfo_exists():
+            return
         self.wiz_autofill_btn.configure(state="normal")
         self.parent_app._apply_extracted_resume_data(data, show_popup=False)
         queries = data.get("search_queries") or []
         self.wiz_status.set(f"Done! Extracted {len(queries)} job keywords & filled your profile.")
 
     def _on_autofill_err(self, err: str) -> None:
+        if not self.winfo_exists():
+            return
         self.wiz_autofill_btn.configure(state="normal")
         self.wiz_status.set(f"Error: {err}")
 
     def _open_login(self) -> None:
         self.parent_app.gemini_key_var.set(self.wiz_api_key.get().strip())
         self.parent_app.resume_path_var.set(self.wiz_resume.get().strip())
-        self.parent_app._save_settings(silent=True)
         self.parent_app._open_naukri_login()
 
     def _prev_step(self) -> None:
@@ -285,15 +297,35 @@ class SetupWizardModal(ctk.CTkToplevel):
             self.step -= 1
             self._render_step()
 
+    def _finish(self) -> None:
+        """Close the wizard and save, so it does not open again on the next start."""
+        if self.parent_app._save_settings(silent=True):
+            self.destroy()
+
+    def _confirm_step(self) -> bool:
+        """Check the current step, letting the user carry on without it if they choose to."""
+        if self.step == 0 and not self.wiz_api_key.get().strip():
+            return messagebox.askyesno(
+                "Continue Without a Gemini Key?",
+                "Without a key, the app cannot answer screening questions, so jobs that ask them are skipped.\n\n"
+                "You can add a key later under 'Profile & Gemini AI'. Continue?",
+            )
+        resume = self.wiz_resume.get().strip()
+        if self.step == 1 and resume and not Path(resume).is_file():
+            messagebox.showwarning("Resume Not Found", "That resume file does not exist. Please choose it again.")
+            return False
+        return True
+
     def _next_step(self) -> None:
+        if not self._confirm_step():
+            return
         self.parent_app.gemini_key_var.set(self.wiz_api_key.get().strip())
         self.parent_app.resume_path_var.set(self.wiz_resume.get().strip())
         if self.step < 2:
             self.step += 1
             self._render_step()
         else:
-            self.parent_app._save_settings(silent=True)
-            self.destroy()
+            self._finish()
 
 
 class NaukriAssistantApp(ctk.CTk):
@@ -343,8 +375,13 @@ class NaukriAssistantApp(ctk.CTk):
         root_logger = logging.getLogger()
         root_logger.setLevel(logging.INFO)
         for h in list(root_logger.handlers):
-            if isinstance(h, QueueLogHandler):
+            if isinstance(h, (QueueLogHandler, logging.FileHandler)):
                 root_logger.removeHandler(h)
+                h.close()
+        try:
+            root_logger.addHandler(create_file_handler())
+        except OSError as exc:
+            logging.warning("Could not create a log file: %s", exc)
 
         handler = QueueLogHandler(self.log_queue)
         handler.setFormatter(logging.Formatter("%(asctime)s | %(levelname)-7s | %(message)s", "%H:%M:%S"))
@@ -668,7 +705,7 @@ class NaukriAssistantApp(ctk.CTk):
         ctk.CTkLabel(header, text="Daily Applied Jobs", font=ctk.CTkFont(size=20, weight="bold")).pack(anchor="w")
         ctk.CTkLabel(
             header,
-            text="View jobs applied on a specific date or export your history to CSV.",
+            text="Filter by date and status, double-click a job to open it, or export the list to CSV.",
             text_color="#94A3B8",
             font=ctk.CTkFont(size=12),
         ).pack(anchor="w", pady=(2, 0))
@@ -677,7 +714,7 @@ class NaukriAssistantApp(ctk.CTk):
         controls.grid(row=1, column=0, sticky="ew", padx=24, pady=(4, 12))
 
         self.applied_day_var = ctk.StringVar(value=JobTracker.today_key())
-        self.applied_status_var = ctk.StringVar(value="applied")
+        self.applied_status_var = ctk.StringVar(value=STATUS_LABELS["applied"])
 
         ctk.CTkLabel(controls, text="Date:", text_color="#CBD5E1").pack(side="left", padx=(14, 6), pady=12)
         self.applied_day_menu = ctk.CTkOptionMenu(
@@ -693,7 +730,7 @@ class NaukriAssistantApp(ctk.CTk):
         ctk.CTkOptionMenu(
             controls,
             variable=self.applied_status_var,
-            values=["applied", "unconfirmed", "all", "skipped_external", "already_applied_on_site"],
+            values=[ALL_STATUSES, *STATUS_LABELS.values()],
             width=165,
             command=lambda _v: self._refresh_applied_jobs(),
         ).pack(side="left", padx=(0, 14), pady=12)
@@ -704,135 +741,118 @@ class NaukriAssistantApp(ctk.CTk):
         ctk.CTkButton(
             controls, text="Export CSV", width=100, height=30, fg_color="#10B981", hover_color="#059669", command=self._export_applied_csv
         ).pack(side="right", padx=(6, 14), pady=12)
+        self.open_job_btn = ctk.CTkButton(
+            controls, text="Open Job", width=90, height=30, fg_color="#1D4ED8", hover_color="#2563EB", command=self._open_selected_job
+        )
+        self.open_job_btn.pack(side="right", padx=4, pady=12)
         ctk.CTkButton(
             controls, text="Refresh", width=80, height=30, fg_color="#334155", hover_color="#475569", command=self._refresh_applied_jobs
         ).pack(side="right", padx=4, pady=12)
 
-        self.applied_list_frame = ctk.CTkScrollableFrame(page, fg_color="#0F172A", corner_radius=12)
-        self.applied_list_frame.grid(row=2, column=0, sticky="nsew", padx=24, pady=(0, 20))
-        self.applied_list_frame.grid_columnconfigure(0, weight=1)
-        self.bind_all("<MouseWheel>", self._on_applied_mousewheel, add="+")
+        self._build_applied_table(page)
 
-    def _on_applied_mousewheel(self, event: Any) -> str | None:
-        if not hasattr(self, "applied_list_frame") or not self.applied_list_frame.winfo_ismapped():
-            return None
-        x0 = self.applied_list_frame.winfo_rootx()
-        y0 = self.applied_list_frame.winfo_rooty()
-        x1 = x0 + self.applied_list_frame.winfo_width()
-        y1 = y0 + self.applied_list_frame.winfo_height()
-        if not (x0 <= event.x_root <= x1 and y0 <= event.y_root <= y1):
-            return None
-        if not getattr(event, "delta", 0):
-            return None
-        canvas = self.applied_list_frame._parent_canvas
-        bbox = canvas.bbox("all")
-        if bbox:
-            canvas.configure(scrollregion=bbox)
-        step = -1 if event.delta > 0 else 1
-        canvas.yview_scroll(step * 2, "units")
-        return "break"
+    def _build_applied_table(self, page: ctk.CTkFrame) -> None:
+        """A native table: unlike one widget per job, it stays instant with thousands of jobs."""
+        scale = self._get_window_scaling()
+        style = ttk.Style(self)
+        style.theme_use("clam")
+        style.configure(
+            "Jobs.Treeview",
+            background="#1E293B",
+            fieldbackground="#0F172A",
+            foreground="#F8FAFC",
+            borderwidth=0,
+            bordercolor="#0F172A",
+            lightcolor="#0F172A",
+            darkcolor="#0F172A",
+            rowheight=round(32 * scale),
+            font=("Segoe UI", 11),
+        )
+        style.configure("Jobs.Treeview.Heading", background="#334155", foreground="#F8FAFC", relief="flat", font=("Segoe UI", 11, "bold"))
+        style.map("Jobs.Treeview", background=[("selected", "#1D4ED8")], foreground=[("selected", "#FFFFFF")])
+        style.map("Jobs.Treeview.Heading", background=[("active", "#475569")])
+
+        frame = ctk.CTkFrame(page, fg_color="#0F172A", corner_radius=12)
+        frame.grid(row=2, column=0, sticky="nsew", padx=24, pady=(0, 20))
+        frame.grid_columnconfigure(0, weight=1)
+        frame.grid_rowconfigure(0, weight=1)
+
+        columns = {"title": ("Title", 290), "company": ("Company", 170), "status": ("Status", 120), "match": ("Match", 60), "time": ("Date", 145)}
+        self.applied_table = ttk.Treeview(frame, columns=list(columns), show="headings", style="Jobs.Treeview", selectmode="browse")
+        for key, (label, width) in columns.items():
+            self.applied_table.heading(key, text=label, anchor="w")
+            self.applied_table.column(key, width=round(width * scale), minwidth=round(50 * scale), stretch=key in ("title", "company"))
+        scrollbar = ctk.CTkScrollbar(frame, command=self.applied_table.yview)
+        self.applied_table.configure(yscrollcommand=scrollbar.set)
+        self.applied_table.grid(row=0, column=0, sticky="nsew", padx=(8, 0), pady=8)
+        scrollbar.grid(row=0, column=1, sticky="ns", padx=(0, 4), pady=8)
+        self.applied_table.bind("<Double-1>", self._open_selected_job)
+        self.applied_table.bind("<Return>", self._open_selected_job)
+
+    def _filtered_jobs(self, tracker: JobTracker) -> list[dict[str, Any]]:
+        day = self.applied_day_var.get()
+        statuses = {label: status for status, label in STATUS_LABELS.items()}
+        return tracker.get_jobs_by_day(
+            day="all" if day == ALL_DATES else day,
+            status=statuses.get(self.applied_status_var.get()),
+        )
 
     def _refresh_applied_jobs(self) -> None:
         tracker = JobTracker()
-        days = tracker.get_available_days()
+        days = [*tracker.get_available_days(), ALL_DATES]
         self.applied_day_menu.configure(values=days)
         if self.applied_day_var.get() not in days:
             self.applied_day_var.set(days[0])
 
-        day = self.applied_day_var.get()
-        status_sel = self.applied_status_var.get()
-        status_filter = None if status_sel == "all" else status_sel
-        jobs = tracker.get_jobs_by_day(day=day, status=status_filter)
-
+        jobs = self._filtered_jobs(tracker)
         self.applied_count_label.configure(text=f"{len(jobs)} job{'s' if len(jobs) != 1 else ''}")
+        self.applied_table.delete(*self.applied_table.get_children())
+        self.applied_urls = {}
+        for job in jobs:
+            row = self.applied_table.insert(
+                "",
+                "end",
+                values=(
+                    str(job.get("title") or "Untitled Role"),
+                    str(job.get("company") or "Unknown Company"),
+                    status_label(str(job.get("status") or "")),
+                    match_percent(str(job.get("reason") or "")),
+                    str(job.get("timestamp") or "").replace("T", " "),
+                ),
+            )
+            self.applied_urls[row] = str(job.get("url") or "")
 
-        for child in self.applied_list_frame.winfo_children():
-            child.destroy()
-
-        if not jobs:
-            ctk.CTkLabel(
-                self.applied_list_frame,
-                text=f"No jobs recorded for {day} ({status_sel}).",
-                text_color="#64748B",
-                font=ctk.CTkFont(size=13),
-            ).pack(pady=40)
+    def _open_selected_job(self, event: Any = None) -> None:
+        if event is not None and event.type == tk.EventType.ButtonPress and not self.applied_table.identify_row(event.y):
             return
-
-        for idx, job in enumerate(jobs):
-            card = ctk.CTkFrame(self.applied_list_frame, fg_color="#1E293B", corner_radius=10)
-            card.grid(row=idx, column=0, sticky="ew", padx=8, pady=5)
-            card.grid_columnconfigure(0, weight=1)
-
-            title = str(job.get("title") or "Untitled Role")
-            company = str(job.get("company") or "Unknown Company")
-            status = str(job.get("status") or "")
-            reason = str(job.get("reason") or "")
-            ts = str(job.get("timestamp") or "").replace("T", " ")
-            url = str(job.get("url") or "")
-
-            match_m = re.search(r"(\d+)\s*%\s*match", reason, re.IGNORECASE)
-            match_badge = f"  •  {match_m.group(1)}% Match" if match_m else ""
-
-            ctk.CTkLabel(
-                card, text=title, font=ctk.CTkFont(size=13, weight="bold"), anchor="w"
-            ).grid(row=0, column=0, sticky="ew", padx=14, pady=(10, 2))
-            ctk.CTkLabel(
-                card,
-                text=f"{company}  •  {status}{match_badge}  •  {ts}",
-                text_color="#94A3B8",
-                font=ctk.CTkFont(size=11),
-                anchor="w",
-            ).grid(row=1, column=0, sticky="ew", padx=14, pady=(0, 10))
-
-            if url:
-                ctk.CTkButton(
-                    card,
-                    text="Open",
-                    width=70,
-                    height=28,
-                    fg_color="#1D4ED8",
-                    hover_color="#2563EB",
-                    command=lambda u=url: webbrowser.open(u),
-                ).grid(row=0, column=1, rowspan=2, padx=14, pady=10)
-
-        self.applied_list_frame.update_idletasks()
-        self.applied_list_frame._parent_canvas.configure(scrollregion=self.applied_list_frame._parent_canvas.bbox("all"))
-        self.applied_list_frame._parent_canvas.yview_moveto(0)
+        selected = self.applied_table.selection()
+        if not selected:
+            messagebox.showinfo("Open Job", "Select a job in the list first.")
+            return
+        url = self.applied_urls.get(selected[0], "")
+        if url.startswith(("https://", "http://")):
+            webbrowser.open(url)
 
     def _export_applied_csv(self) -> None:
-        import csv
-
-        tracker = JobTracker()
+        jobs = self._filtered_jobs(JobTracker())
         day = self.applied_day_var.get()
-        status_sel = self.applied_status_var.get()
-        status_filter = None if status_sel == "all" else status_sel
-        jobs = tracker.get_jobs_by_day(day=day, status=status_filter)
-
         if not jobs:
-            messagebox.showinfo("Export CSV", f"No jobs found for {day} ({status_sel}) to export.")
+            messagebox.showinfo("Export CSV", f"No jobs to export for {day} ({self.applied_status_var.get()}).")
             return
 
         save_path = filedialog.asksaveasfilename(
-            title="Export Applied Jobs to CSV",
+            title="Export Jobs to CSV",
             defaultextension=".csv",
-            initialfile=f"naukri_jobs_{day}.csv",
+            initialfile=f"naukri_jobs_{'all' if day == ALL_DATES else day}.csv",
             filetypes=[("CSV files", "*.csv"), ("All files", "*.*")],
         )
         if not save_path:
             return
-
-        with open(save_path, "w", newline="", encoding="utf-8") as fh:
-            writer = csv.DictWriter(fh, fieldnames=["job_id", "title", "company", "status", "timestamp", "url"])
-            writer.writeheader()
-            for job in jobs:
-                writer.writerow({
-                    "job_id": job.get("job_id", ""),
-                    "title": job.get("title", ""),
-                    "company": job.get("company", ""),
-                    "status": job.get("status", ""),
-                    "timestamp": job.get("timestamp", ""),
-                    "url": job.get("url", ""),
-                })
+        try:
+            export_jobs_csv(jobs, save_path)
+        except OSError as exc:
+            messagebox.showerror("Export Failed", f"Could not save the file. If it is open in Excel, close it and try again.\n\n{exc}")
+            return
         messagebox.showinfo("Export CSV", f"Exported {len(jobs)} jobs to:\n{save_path}")
 
     def _build_search_page(self) -> None:
@@ -1048,14 +1068,15 @@ class NaukriAssistantApp(ctk.CTk):
 
         btn_row = ctk.CTkFrame(card, fg_color="transparent")
         btn_row.pack(fill="x", padx=16, pady=(14, 16))
-        ctk.CTkButton(
+        self.test_email_btn = ctk.CTkButton(
             btn_row,
             text="Send Test Email",
             fg_color="#0F766E",
             hover_color="#115E59",
             height=36,
             command=self._send_test_email,
-        ).pack(side="left")
+        )
+        self.test_email_btn.pack(side="left")
         ctk.CTkButton(btn_row, text="Save Email Settings", height=36, command=self._save_settings).pack(side="right")
 
     # ── Config Load / Save ────────────────────────────────────────────────────
@@ -1100,42 +1121,51 @@ class NaukriAssistantApp(ctk.CTk):
         queries = [q.strip() for q in self.queries_text.get("1.0", "end").splitlines() if q.strip()]
         locations = [loc.strip() for loc in self.locations_entry.get().split(",") if loc.strip()]
 
-        def _int(val: str, default: int) -> int:
-            try:
-                return int(val.strip())
-            except ValueError:
-                return default
+        def number(var: ctk.StringVar, label: str, low: int, high: int) -> int:
+            text = var.get().strip()
+            if not text.isdecimal() or not low <= int(text) <= high:
+                raise SettingsError(f"{label} must be a whole number from {low} to {high}.")
+            return int(text)
+
+        in_days = self.freshness_unit_var.get() == "days"
+        freshness = number(self.freshness_var, "Job Freshness", 1, 30 if in_days else 720)
 
         return {
             "search_queries": queries,
             "target_locations": locations,
-            "experience_years": _int(self.exp_years_var.get(), 3),
-            "freshness_days": _int(self.freshness_var.get(), 7) if self.freshness_unit_var.get() == "days" else max(1, (_int(self.freshness_var.get(), 48) + 23) // 24),
+            "experience_years": number(self.exp_years_var, "Experience", 0, 50),
+            "freshness_days": freshness if in_days else (freshness + 23) // 24,
             "freshness_unit": self.freshness_unit_var.get(),
-            "freshness_value": _int(self.freshness_var.get(), 7 if self.freshness_unit_var.get() == "days" else 48),
-            "max_pages_per_query": _int(self.max_pages_var.get(), 2),
-            "daily_cap": _int(self.daily_cap_var.get(), 25),
+            "freshness_value": freshness,
+            "max_pages_per_query": number(self.max_pages_var, "Max Pages", 1, 20),
+            "daily_cap": number(self.daily_cap_var, "Daily Cap", 1, 200),
             "min_delay_seconds": float(self.cfg.get("min_delay_seconds", 4.0)),
             "max_delay_seconds": float(self.cfg.get("max_delay_seconds", 9.0)),
             "dry_run": bool(self.dry_run_var.get()),
             "headless": bool(self.headless_var.get()),
             "enable_profile_refresh": bool(self.refresh_var.get()),
             "resume_match_filter_enabled": bool(self.resume_match_enabled_var.get()),
-            "resume_match_threshold": max(0, min(100, _int(self.resume_match_threshold_var.get(), 65))),
+            "resume_match_threshold": number(self.resume_match_threshold_var, "Minimum Match", 0, 100),
             "local_browser_path": str(self.cfg.get("local_browser_path", "")),
             "resume_path": self.resume_path_var.get().strip(),
             "gemini_api_key": self.gemini_key_var.get().strip(),
             "gemini_model": self.gemini_model_var.get().strip() or "gemini-3.8-flash",
             "smtp_host": self.smtp_host_var.get().strip() or "smtp.gmail.com",
-            "smtp_port": _int(self.smtp_port_var.get(), 587),
+            "smtp_port": number(self.smtp_port_var, "SMTP Port", 1, 65535),
             "smtp_user": self.smtp_user_var.get().strip(),
             "smtp_password": self.smtp_pass_var.get().strip(),
             "notify_email_to": self.notify_to_var.get().strip(),
             "candidate_profile": {k: v.get().strip() for k, v in self.profile_vars.items()},
         }
 
-    def _save_settings(self, silent: bool = False) -> None:
-        self.cfg = self._collect_config_from_ui()
+    def _save_settings(self, silent: bool = False) -> bool:
+        """Save what is on screen. Returns False, after telling the user, if something is invalid."""
+        try:
+            self.cfg = self._collect_config_from_ui()
+        except SettingsError as exc:
+            messagebox.showwarning("Check Your Settings", str(exc))
+            return False
+        self.stat_cap_var.set(str(self.cfg["daily_cap"]))
         if not config.save_user_config(self.cfg):
             messagebox.showwarning(
                 "Key Not Saved",
@@ -1144,6 +1174,7 @@ class NaukriAssistantApp(ctk.CTk):
             )
         if not silent:
             messagebox.showinfo("Settings Saved", f"Saved configuration to:\n{config.USER_CONFIG_FILE}")
+        return True
 
     # ── Actions ───────────────────────────────────────────────────────────────
     def _browse_resume(self) -> None:
@@ -1202,8 +1233,7 @@ class NaukriAssistantApp(ctk.CTk):
             if val and key in self.profile_vars:
                 self.profile_vars[key].set(val)
 
-        self._save_settings(silent=True)
-        if show_popup:
+        if self._save_settings(silent=True) and show_popup:
             messagebox.showinfo(
                 "Auto-Fill Complete",
                 "Gemini AI extracted your profile details and tailored job search keywords!\n"
@@ -1216,7 +1246,8 @@ class NaukriAssistantApp(ctk.CTk):
         messagebox.showerror("Auto-Fill Failed", f"Could not auto-fill from resume:\n\n{error_msg}")
 
     def _open_naukri_login(self) -> None:
-        self._save_settings(silent=True)
+        if not self._save_settings(silent=True):
+            return
         try:
             launch_login_browser()
             messagebox.showinfo(
@@ -1232,23 +1263,37 @@ class NaukriAssistantApp(ctk.CTk):
             messagebox.showerror("Browser Launch Error", str(exc))
 
     def _send_test_email(self) -> None:
-        self._save_settings(silent=True)
+        if not self._save_settings(silent=True):
+            return
         if not (config.SMTP_USER and config.SMTP_PASSWORD and config.NOTIFY_EMAIL_TO):
             messagebox.showwarning("Email Settings Missing", "Please fill Sender Email, App Password, and Recipient Email.")
             return
-        try:
-            _send_email(
-                subject="Naukri Job Assistant — Test Email",
-                body="Your SMTP email notification settings are working properly!",
-            )
-            messagebox.showinfo("Test Email", f"Test email sent successfully to {config.NOTIFY_EMAIL_TO}!")
-        except Exception as exc:
-            messagebox.showerror("Test Email Failed", str(exc))
+        recipient = config.NOTIFY_EMAIL_TO
+        self.test_email_btn.configure(state="disabled", text="Sending...")
+
+        def _finish(show: Callable[..., Any], title: str, message: str) -> None:
+            self.test_email_btn.configure(state="normal", text="Send Test Email")
+            show(title, message)
+
+        def _worker() -> None:
+            # A slow mail server can take 20 seconds, so this must not run on the window's thread.
+            try:
+                _send_email(
+                    subject="Naukri Job Assistant — Test Email",
+                    body="Your SMTP email notification settings are working properly!",
+                )
+                result = (messagebox.showinfo, "Test Email", f"Test email sent successfully to {recipient}!")
+            except Exception as exc:
+                result = (messagebox.showerror, "Test Email Failed", str(exc))
+            self.after(0, lambda: _finish(*result))
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def _start_run(self) -> None:
         if self.worker_thread and self.worker_thread.is_alive():
             return
-        self._save_settings(silent=True)
+        if not self._save_settings(silent=True):
+            return
         if not config.SEARCH_QUERIES:
             messagebox.showwarning("No Keywords", "Please enter at least one job search keyword in 'Search & Limits'.")
             return
@@ -1283,6 +1328,7 @@ class NaukriAssistantApp(ctk.CTk):
         self.stop_event.set()
         self.status_var.set("Stopping...")
         self.status_badge.configure(text_color="#FBBF24")
+        self.stop_btn.configure(state="disabled")
         logging.info("Stop requested by user — finishing current step...")
 
     def _update_resume_status_pill(self) -> None:
@@ -1316,13 +1362,7 @@ class NaukriAssistantApp(ctk.CTk):
     def _run_automation_worker(self) -> None:
         tracker = JobTracker()
         solver = QuestionnaireSolver()
-        config.RESUME_MATCH_FILTER_ENABLED = bool(self.resume_match_enabled_var.get())
-        try:
-            config.RESUME_MATCH_THRESHOLD = max(0, min(100, int(self.resume_match_threshold_var.get().strip() or 65)))
-        except ValueError:
-            config.RESUME_MATCH_THRESHOLD = 65
-        ui_resume = (self.resume_path_var.get() or "").strip()
-        active_resume_path = Path(ui_resume) if ui_resume else config.RESUME_PATH
+        active_resume_path = config.RESUME_PATH
         resume_text = extract_resume_text(active_resume_path) if config.RESUME_MATCH_FILTER_ENABLED else ""
         if config.RESUME_MATCH_FILTER_ENABLED and not resume_text.strip():
             resume_text = build_candidate_context("")
@@ -1373,6 +1413,7 @@ class NaukriAssistantApp(ctk.CTk):
                 queries=config.SEARCH_QUERIES,
                 locations=config.TARGET_LOCATIONS,
                 max_pages_per_query=config.MAX_PAGES_PER_QUERY,
+                should_stop=self.stop_event.is_set,
             )
             logging.info("Scraped %d unique job(s).", len(jobs))
 
@@ -1440,7 +1481,8 @@ class NaukriAssistantApp(ctk.CTk):
                     ),
                 )
 
-                human_delay(config.MIN_DELAY_SECONDS, config.MAX_DELAY_SECONDS)
+                # Waits like human_delay, but pressing Stop ends it at once.
+                self.stop_event.wait(random.uniform(config.MIN_DELAY_SECONDS, config.MAX_DELAY_SECONDS))
 
         logging.info(
             "=== Run Finished | Applied: %d | Not Confirmed: %d | Dry-Run: %d | Already Applied: %d | External Skipped: %d | Failed/Skipped: %d ===",

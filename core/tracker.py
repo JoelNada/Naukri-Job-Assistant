@@ -86,12 +86,12 @@ class JobTracker:
         )
 
     def get_jobs_by_day(self, day: str | None = None, status: str | None = "applied") -> list[dict]:
-        """Return job records for the given YYYY-MM-DD day, optionally filtered by status."""
+        """Return job records for a YYYY-MM-DD day (or "all"), optionally filtered by status."""
         target_day = day or self.today_key()
         results: list[dict] = []
         for job_id, record in self.data["jobs"].items():
             ts = str(record.get("timestamp", ""))
-            if not ts.startswith(target_day):
+            if target_day != "all" and not ts.startswith(target_day):
                 continue
             if status is not None and record.get("status") != status:
                 continue
