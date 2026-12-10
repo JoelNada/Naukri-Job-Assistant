@@ -1,10 +1,12 @@
 import { Bell, Calendar, ChartNoAxesColumn, House, Layers, PanelLeftClose, PanelLeftOpen, Search, Settings as Gear, X, Zap, type LucideIcon } from "lucide-react";
-import { Component, useEffect, useRef, type ReactNode } from "react";
+import { Component, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { api, type PageId } from "./api";
 import { Dashboard } from "./Dashboard";
+import { riseIn, useHighlight } from "./motion";
 import { Analytics, Applications, Automation, Discover, Interviews } from "./pages";
 import { SettingsPage } from "./SettingsPage";
 import { StoreProvider, useCreateStore, useStore } from "./store";
+import { UpdateCard, WhatsNewTour } from "./Updates";
 
 const NAV: [PageId, string, LucideIcon][] = [
   ["dashboard", "Dashboard", House],
@@ -46,27 +48,30 @@ function Shell() {
   const { page, toast, dismissToast } = useStore();
   const Page = PAGES[page];
   const main = useRef<HTMLElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     // Braces matter: newer browsers return a promise here, which React would treat as a cleanup function.
     void main.current?.scrollTo(0, 0);
+    riseIn(main.current!);
   }, [page]);
   return (
     <div className="flex h-full">
       <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar />
-        <main ref={main} className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+        <main ref={main} className="min-h-0 flex-1 overflow-y-auto px-6 py-5 [view-transition-name:page]">
           <div className="@container mx-auto max-w-[1560px]"><PageBoundary key={page}><Page /></PageBoundary></div>
         </main>
       </div>
       <div aria-live="polite" className="fixed bottom-5 left-1/2 z-10 -translate-x-1/2">
         {toast && (
-          <div role={toast.error ? "alert" : undefined} className={`flex max-w-xl items-center gap-3 rounded-md px-4 py-2.5 text-white shadow-lg ${toast.error ? "bg-brick" : "bg-ink"}`}>
+          <div key={toast.text} role={toast.error ? "alert" : undefined} className={`pop-in flex max-w-xl items-center gap-3 rounded-md px-4 py-2.5 text-white shadow-lg ${toast.error ? "bg-brick" : "bg-ink"}`}>
             <span>{toast.text}</span>
             <button type="button" aria-label="Dismiss" onClick={dismissToast}><X aria-hidden className="size-4" /></button>
           </div>
         )}
       </div>
+      <UpdateCard />
+      <WhatsNewTour />
     </div>
   );
 }
@@ -87,11 +92,13 @@ function Logo() {
 function Sidebar() {
   const { page, go, settings, setSettings, act } = useStore();
   const open = settings.sidebar_expanded;
+  const { menu, highlight } = useHighlight<HTMLElement>(page);
   const toggle = () => {
     setSettings({ ...settings, sidebar_expanded: !open });
     void act(() => api.saveSettings({ sidebar_expanded: !open }));
   };
-  const row = "flex h-11 w-full shrink-0 items-center gap-3 rounded-lg px-3 font-medium whitespace-nowrap";
+  const row = "relative flex h-11 w-full shrink-0 items-center gap-3 rounded-lg px-3 font-medium whitespace-nowrap";
+  const fade = `transition-opacity duration-150 ${open ? "" : "opacity-0"}`;
   const item = (id: PageId, label: string, Icon: LucideIcon) => (
     <button
       key={id}
@@ -100,18 +107,19 @@ function Sidebar() {
       title={open ? undefined : label}
       aria-current={page === id ? "page" : undefined}
       onClick={() => go(id)}
-      className={`${row} ${page === id ? "bg-brand text-white" : "text-soft hover:bg-paper hover:text-ink"}`}
+      className={`${row} ${page === id ? "text-white" : "text-soft hover:bg-paper hover:text-ink"}`}
     >
-      <Icon aria-hidden className="size-5 shrink-0" strokeWidth={1.75} />{open && label}
+      <Icon aria-hidden className="size-5 shrink-0" strokeWidth={1.75} /><span className={fade}>{label}</span>
     </button>
   );
   const ToggleIcon = open ? PanelLeftClose : PanelLeftOpen;
   return (
-    <aside className={`flex shrink-0 flex-col gap-1.5 overflow-x-hidden overflow-y-auto border-r border-line bg-surface p-3 transition-[width] duration-200 ${open ? "w-56" : "w-[4.25rem]"}`}>
-      <button type="button" aria-label="Naukri Job Assistant, go to dashboard" title="Go to dashboard" onClick={() => go("dashboard")} className="mb-3 size-11 shrink-0 rounded-[10px] hover:opacity-85">
+    <aside className={`flex shrink-0 flex-col gap-1.5 overflow-x-hidden overflow-y-auto border-r border-line bg-surface p-3 transition-[width] duration-250 ease-natural ${open ? "w-56" : "w-[4.25rem]"}`}>
+      <button type="button" aria-label="Naukri Job Assistant, go to dashboard" title="Go to dashboard" onClick={() => go("dashboard")} className="press mb-3 size-11 shrink-0 rounded-[10px]">
         <Logo />
       </button>
-      <nav aria-label="Sidebar" className="flex flex-col gap-1.5">
+      <nav ref={menu} aria-label="Sidebar" className="relative flex flex-col gap-1.5">
+        <span ref={highlight} aria-hidden className="highlight rounded-lg bg-brand" />
         {NAV.map(([id, label, icon]) => item(id, label, icon))}
         <hr className="my-2 border-line" />
         {item("settings", "Settings", Gear)}
@@ -124,7 +132,7 @@ function Sidebar() {
         onClick={toggle}
         className={`${row} mt-auto text-soft hover:bg-paper hover:text-ink`}
       >
-        <ToggleIcon aria-hidden className="size-5 shrink-0" strokeWidth={1.75} />{open && "Collapse"}
+        <ToggleIcon aria-hidden className="size-5 shrink-0" strokeWidth={1.75} /><span className={fade}>Collapse</span>
       </button>
     </aside>
   );
@@ -133,6 +141,7 @@ function Sidebar() {
 function TopBar() {
   const { page, go, settings, showApplications } = useStore();
   const search = useRef<HTMLInputElement>(null);
+  const { menu, highlight } = useHighlight<HTMLElement>(page);
   useEffect(() => {
     const focus = (event: KeyboardEvent) => {
       if (event.ctrlKey && event.key.toLowerCase() === "k") {
@@ -152,14 +161,15 @@ function TopBar() {
         <p className="text-sm leading-tight text-soft">Job search & application CRM</p>
       </div>
       {/* With too little room the sidebar, which has the same pages, takes over. */}
-      <nav aria-label="Main" className="hidden min-w-0 flex-1 justify-center gap-1 @min-[1090px]:flex">
+      <nav ref={menu} aria-label="Main" className="relative hidden min-w-0 flex-1 justify-center gap-1 @min-[1090px]:flex">
+        <span ref={highlight} aria-hidden className="highlight rounded-md bg-brand" />
         {NAV.map(([id, label, Icon]) => (
           <button
             key={id}
             type="button"
             aria-current={page === id ? "page" : undefined}
             onClick={() => go(id)}
-            className={`flex h-9 items-center gap-2 rounded-md px-2.5 font-medium whitespace-nowrap ${page === id ? "bg-brand text-white" : "hover:bg-paper"}`}
+            className={`relative flex h-9 items-center gap-2 rounded-md px-2.5 font-medium whitespace-nowrap transition-colors duration-150 ${page === id ? "text-white" : "hover:bg-paper"}`}
           >
             <Icon aria-hidden className="hidden size-[1.1rem] @min-[1400px]:block" strokeWidth={1.75} />{label}
           </button>
@@ -188,17 +198,20 @@ function TopBar() {
 }
 
 function Notices() {
-  const { data, go } = useStore();
+  const { data, status, go, act } = useStore();
   const panel = useRef<HTMLDivElement>(null);
-  const count = data.notices.length;
+  const count = data.notices.length + (status.update ? 1 : 0);
   return (
     <>
       <button type="button" popoverTarget="notices" aria-label={count ? `Notifications, ${count} need attention` : "Notifications"} className="relative shrink-0 rounded-md p-1.5 hover:bg-paper">
         <Bell aria-hidden className="size-5" strokeWidth={1.75} />
         {count > 0 && <span aria-hidden className="absolute top-1 right-1 size-2.5 rounded-full border-2 border-surface bg-brick" />}
       </button>
-      <div ref={panel} id="notices" popover="auto" className="fixed inset-auto top-16 right-5 m-0 w-80 rounded-lg border border-line bg-surface p-2 text-ink shadow-lg">
+      <div ref={panel} id="notices" popover="auto" className="menu origin-top-right fixed inset-auto top-16 right-5 m-0 w-80 rounded-lg border border-line bg-surface p-2 text-ink shadow-lg">
         <p className="px-2 pt-1 pb-2 text-base font-semibold">Needs your attention</p>
+        {status.update && (
+          <button type="button" onClick={() => { panel.current!.hidePopover(); void act(api.openUpdate); }} className="block w-full rounded p-2 text-left hover:bg-paper">Version {status.update.version} is available. Download it.</button>
+        )}
         {count ? (
           data.notices.map((notice) => (
             <button key={notice.text} type="button" onClick={() => { panel.current!.hidePopover(); go(notice.page); }} className="block w-full rounded p-2 text-left hover:bg-paper">{notice.text}</button>

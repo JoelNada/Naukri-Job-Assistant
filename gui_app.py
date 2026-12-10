@@ -24,6 +24,7 @@ from core.questionnaire import extract_profile_and_keywords_from_resume
 from core.runner import AutomationRunner
 from core.settings_form import SettingsError, merge_settings, settings_view
 from core.tracker import JobTracker
+from core.updates import APP_VERSION, UpdateChecker, upgraded_from
 
 logger = logging.getLogger(__name__)
 
@@ -72,8 +73,19 @@ class Api:
     """Every public method can be called by the interface. Keep attributes private."""
 
     def __init__(self, log_handler: MemoryLogHandler) -> None:
+        has_earlier_data = config.USER_CONFIG_FILE.exists() or config.APPLIED_JOBS_FILE.exists()
         self._cfg = config.load_user_config()
         self._settings_damaged = config.SETTINGS_LOAD_FAILED
+        # With unreadable settings, do nothing here that would save defaults over the user's file.
+        self._upgraded_from = None if self._settings_damaged else upgraded_from(self._cfg.get("last_seen_version"), has_earlier_data)
+        if not self._upgraded_from and not self._settings_damaged and self._cfg.get("last_seen_version") != APP_VERSION:
+            # Saved now, or a new user's next start would look like an upgrade.
+            self._cfg["last_seen_version"] = APP_VERSION
+            try:
+                config.save_user_config(self._cfg)
+            except OSError as exc:
+                logger.warning("Could not save the version: %s", exc)
+        self._updates = UpdateChecker()
         self._tracker = JobTracker()
         self._runner = AutomationRunner(self._tracker)
         self._log = log_handler
@@ -92,6 +104,7 @@ class Api:
             "activity": list(runner.activity)[-50:],
             "quota": {"used": self._tracker.get_today_cap_usage(), "cap": config.DAILY_CAP},
             "setup": self._setup(),
+            "update": self._updates.available,
             "revision": self._tracker.revision,
         }
 
@@ -142,6 +155,29 @@ class Api:
                 if now <= when <= now + timedelta(days=2):
                     notices.append({"page": "interviews", "text": f"Interview with {r['company']} on {when:%d %b at %H:%M}."})
         return notices
+
+    # ── Version ───────────────────────────────────────────────────────────────
+    @_bridge
+    def get_app_info(self) -> dict[str, Any]:
+        return {"version": APP_VERSION, "upgradedFrom": self._upgraded_from}
+
+    @_bridge
+    def mark_version_seen(self) -> None:
+        self._upgraded_from = None
+        with self._settings_lock:
+            self._cfg = {**self._cfg, "last_seen_version": APP_VERSION}
+            config.save_user_config(self._cfg)
+
+    @_bridge
+    def check_for_updates(self) -> str:
+        found = self._updates.check()
+        return f"Version {found['version']} is available" if found else f"You have the latest version, {APP_VERSION}"
+
+    @_bridge
+    def open_update(self) -> None:
+        if not self._updates.available:
+            raise ValueError("You already have the latest version.")
+        webbrowser.open(self._updates.available["url"])
 
     # ── Automation ────────────────────────────────────────────────────────────
     @_bridge
@@ -263,6 +299,7 @@ def main() -> None:
     if not page.exists():
         sys.exit("The interface has not been built. Run: cd ui, then npm ci, then npm run build")
     api = Api(setup_logging())
+    api._updates.start()
     api._window = webview.create_window(
         APP_TITLE, url=page.as_uri(), js_api=api, width=1440, height=940, min_size=(1080, 680), background_color="#EDF1EF"
     )

@@ -10,7 +10,7 @@ const PAGE_SIZE = 50;
 
 export function PageHead({ title, note, children }: { title: string; note: string; children?: ReactNode }) {
   return (
-    <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+    <div data-rise className="mb-4 flex flex-wrap items-end justify-between gap-3">
       <div>
         <h1 className="text-3xl leading-tight font-semibold">{title}</h1>
         <p className="text-soft">{note}</p>
@@ -98,7 +98,7 @@ export function Discover() {
         <input aria-label="Search found jobs" type="search" placeholder="Search title or company" value={search} onChange={(e) => setSearch(e.target.value)} className="field w-64" />
       </PageHead>
       <div className="grid gap-4">
-        <Card icon={ExternalLink} title="Apply on the company's site" note="These need you: they do not accept applications through Naukri">
+        <Card icon={ExternalLink} title="Apply on the company's site" note="These need you: they do not accept applications through Naukri" tour="external">
           {external.length ? <ExternalJobs key={search} jobs={external} act={act} /> : <Empty>Company-site jobs collect here after a run, so you can apply to them yourself.</Empty>}
         </Card>
         <Card icon={SearchCheck} title="Other jobs found" note="Checked in a dry run, skipped, or not completed">
@@ -157,7 +157,7 @@ export function Automation() {
       <PageHead title="Automation" note="Start a run, look back at earlier ones, and read the full log" />
       <div className="grid gap-4 lg:grid-cols-[22rem_minmax(0,1fr)]">
         <div><AutomationControl /></div>
-        <Card icon={History} title="Run history" className="max-h-[30rem]">
+        <Card icon={History} title="Run history" className="max-h-[30rem]" tour="history">
           {data.runs.length ? (
             <div tabIndex={0} aria-label="Run history" className="min-h-0 overflow-auto">
               <table className="w-full text-left">

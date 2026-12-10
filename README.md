@@ -15,6 +15,7 @@ A Windows desktop application for automating Naukri.com job search, profile refr
 - **Dry Run by Default & Daily Cap**: Dry run makes no changes on Naukri. Live runs ask for confirmation, and the cap applies across all runs in a day.
 - **Private by Design**: Your API key and email password are kept in Windows Credential Manager. Your Naukri password is never seen by the app.
 - **Honest Answers**: Salary, notice period and relocation questions are answered only from details you entered. Otherwise the job is skipped.
+- **Update notices**: Tells you when a new version is released and shows what changed after you update.
 - **Email Summaries**: Optional SMTP summary notifications after each run.
 
 ## Project Structure
@@ -28,6 +29,7 @@ A Windows desktop application for automating Naukri.com job search, profile refr
 │   ├── browser.py          # Chrome/Edge launch, login window, and session verification
 │   ├── runner.py           # Background run: search, apply, record, summarise
 │   ├── insights.py         # Dashboard and analytics figures
+│   ├── updates.py          # App version and the check for new releases
 │   ├── settings_form.py    # Settings validation
 │   ├── job_export.py       # Job history labels and CSV export
 │   ├── job_scraper.py      # Naukri search pagination and job deduplication
@@ -82,3 +84,12 @@ python -m unittest discover -t . -s tests
    & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer.iss
    ```
    Output: `dist_installer\NaukriJobAssistant_Setup.exe`
+
+## Releasing a New Version
+
+The app looks at this repository's latest GitHub release when it opens and every six hours. Users get a notice only when a release is newer than their version; pushing code alone does not notify anyone.
+
+1. Change the number in `VERSION`, for example to `2.1.0`.
+2. Describe what changed in `ui/src/whatsNew.ts`. Users see this as a short tour after they update.
+3. Build the installer as above.
+4. Create a GitHub release with the tag `v2.1.0`, short notes, and `NaukriJobAssistant_Setup.exe` attached under exactly that name. The repository must be public for users to be notified.

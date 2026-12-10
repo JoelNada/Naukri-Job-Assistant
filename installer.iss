@@ -2,7 +2,10 @@
 ; Compile with Inno Setup Compiler (ISCC.exe): iscc installer.iss
 
 #define MyAppName "Naukri Job Assistant"
-#define MyAppVersion "1.0.0"
+; The version comes from the VERSION file, which the app reads too.
+#define VersionFile FileOpen(SourcePath + "VERSION")
+#define MyAppVersion Trim(FileRead(VersionFile))
+#expr FileClose(VersionFile)
 #define MyAppPublisher "Job Assistant Tools"
 #define MyAppExeName "NaukriJobAssistant.exe"
 
@@ -27,6 +30,10 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+
+[InstallDelete]
+; Clear program files of the previous version. Settings and job history are stored elsewhere.
+Type: filesandordirs; Name: "{app}\_internal"
 
 [Files]
 Source: "dist\NaukriJobAssistant\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs

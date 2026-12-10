@@ -14,7 +14,7 @@ export function Dashboard() {
   const name = settings.candidate_profile.full_name?.split(" ")[0];
   return (
     <>
-      <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+      <div data-rise className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-3xl leading-tight font-semibold">{greeting()}{name && `, ${name}`}</h1>
           <p className="text-soft">Your job search and application workspace</p>
@@ -70,7 +70,7 @@ function KpiCard({ icon: Icon, label, kpi, tone, stage, percent, fewerIsBetter }
   const good = fewerIsBetter ? change < 0 : change > 0;
   const size = percent && kpi.previous ? `${Math.round((Math.abs(change) / kpi.previous) * 100)}%` : Math.abs(change);
   return (
-    <button type="button" onClick={() => showApplications({ stage: stage ?? "all" })} className="card group flex items-center gap-4 p-4 text-left hover:border-soft">
+    <button type="button" onClick={() => showApplications({ stage: stage ?? "all" })} className="card press group flex items-center gap-4 p-4 text-left hover:border-soft">
       <span className={`grid size-14 shrink-0 place-items-center rounded-lg ${tone}`}><Icon aria-hidden className="size-7" strokeWidth={1.6} /></span>
       <span className="min-w-0 flex-1">
         <span className="block font-medium">{label}</span>
@@ -102,12 +102,12 @@ const PIPELINE: [Stage, LucideIcon][] = [["saved", Bookmark], ["applied", Send],
 function Pipeline() {
   const { data, showApplications } = useStore();
   return (
-    <Card icon={Layers} title="Application pipeline" note="Track your applications across stages">
+    <Card icon={Layers} title="Application pipeline" note="Track your applications across stages" tour="pipeline">
       <div className="flex flex-1 items-stretch gap-0.5">
         {PIPELINE.map(([stage, Icon], i) => (
           <Fragment key={stage}>
             {i > 0 && <ChevronRight aria-hidden className="size-4 shrink-0 self-center text-soft" />}
-            <button type="button" onClick={() => showApplications({ stage })} className={`flex min-w-0 flex-1 flex-col items-center justify-center gap-1.5 rounded-lg px-0.5 py-3 hover:outline hover:outline-current ${STAGES[stage].tone}`}>
+            <button type="button" onClick={() => showApplications({ stage })} className={`press flex min-w-0 flex-1 flex-col items-center justify-center gap-1.5 rounded-lg px-0.5 py-3 hover:outline hover:outline-current ${STAGES[stage].tone}`}>
               <Icon aria-hidden className="size-6" strokeWidth={1.6} />
               <span className="flex min-h-9 items-center text-center text-sm leading-tight font-medium">{STAGES[stage].label}</span>
               <span className="text-2xl leading-none font-semibold">{data.insights.pipeline[stage]}</span>
@@ -257,12 +257,12 @@ export function AddApplication({ onClose }: { onClose: () => void }) {
   const today = new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
   return (
     <Dialog title="Add application" onClose={onClose}>
-      <form
+      {(close) => <form
         className="space-y-3"
         onSubmit={async (event) => {
           event.preventDefault();
           const job = Object.fromEntries(new FormData(event.currentTarget)) as Record<string, string>;
-          if (await act(() => api.addApplication(job), "Application added")) onClose();
+          if (await act(() => api.addApplication(job), "Application added")) close();
         }}
       >
         <Field label="Job title">{(p) => <input {...p} name="title" required className="field" />}</Field>
@@ -279,7 +279,7 @@ export function AddApplication({ onClose }: { onClose: () => void }) {
           <Field label="Date">{(p) => <input {...p} name="day" type="date" required max={today} defaultValue={today} className="field" />}</Field>
         </div>
         <div className="flex justify-end pt-2"><button className="btn btn-primary">Add application</button></div>
-      </form>
+      </form>}
     </Dialog>
   );
 }
@@ -299,10 +299,10 @@ export function AutomationControl() {
     if (saveSearch.current && !(await saveSearch.current())) return;
     await act(() => api.startRun(dryRun));
   };
-  const outline = "inline-flex h-9 items-center justify-center gap-2 rounded-md border border-white/35 font-medium hover:border-white disabled:opacity-45 disabled:hover:border-white/35";
+  const outline = "press inline-flex h-9 items-center justify-center gap-2 rounded-md border border-white/35 font-medium hover:border-white disabled:opacity-45 disabled:hover:border-white/35";
 
   return (
-    <section aria-labelledby="automation-control" className="rounded-xl bg-brand-deep p-4 text-white">
+    <section aria-labelledby="automation-control" data-rise data-tour="automation" className="rounded-xl bg-brand-deep p-4 text-white">
       <header className="mb-3 flex items-center gap-3">
         <Zap aria-hidden className="size-5 text-marigold" strokeWidth={1.75} />
         <h2 id="automation-control" className="flex-1 text-lg font-semibold">Automation control</h2>
@@ -311,7 +311,7 @@ export function AutomationControl() {
         </span>
       </header>
 
-      <button disabled={!idle} onClick={() => (settings.dry_run ? void start(true) : setConfirming(true))} className="mb-2.5 flex h-11 w-full items-center justify-center gap-2 rounded-md bg-marigold text-base font-semibold text-ink hover:bg-[#ffc24d] disabled:opacity-50 disabled:hover:bg-marigold">
+      <button disabled={!idle} onClick={() => (settings.dry_run ? void start(true) : setConfirming(true))} className="press mb-2.5 flex h-11 w-full items-center justify-center gap-2 rounded-md bg-marigold text-base font-semibold text-ink hover:bg-[#ffc24d] disabled:opacity-50 disabled:hover:bg-marigold">
         <Play aria-hidden className="size-5" />Start automation
       </button>
       <div className="mb-3 grid grid-cols-2 gap-2.5">
@@ -336,17 +336,19 @@ export function AutomationControl() {
       <div className="mt-3 border-t border-white/20 pt-3">
         <div className="mb-1.5 flex items-baseline justify-between"><span className="font-medium">Daily quota</span><span className="text-lg font-semibold">{used} / {cap}</span></div>
         <div role="progressbar" aria-label="Daily quota used" aria-valuemin={0} aria-valuemax={cap} aria-valuenow={Math.min(used, cap)} className="h-2 rounded-sm bg-white/20">
-          <div className="h-2 rounded-sm bg-marigold" style={{ width: `${Math.min(100, (used / cap) * 100)}%` }} />
+          <div className="h-2 rounded-sm bg-marigold transition-[width] duration-500 ease-natural" style={{ width: `${Math.min(100, (used / cap) * 100)}%` }} />
         </div>
       </div>
 
       {confirming && (
         <Dialog title="Submit real applications?" onClose={() => setConfirming(false)}>
+          {(close) => <>
           <p>This run can send up to {plural(left, "application")} on Naukri today. They cannot be taken back from here.</p>
           <div className="mt-5 flex justify-end gap-2.5">
-            <button className="btn" onClick={() => setConfirming(false)}>Cancel</button>
-            <button className="btn btn-primary" onClick={() => { setConfirming(false); void start(false); }}>Start applying</button>
+            <button className="btn" onClick={close}>Cancel</button>
+            <button className="btn btn-primary" onClick={() => { close(); void start(false); }}>Start applying</button>
           </div>
+          </>}
         </Dialog>
       )}
     </section>
@@ -362,8 +364,8 @@ function LiveActivity() {
     <Card icon={Radio} title="Live activity" className="min-h-64 flex-1 basis-0 overflow-hidden" action={<button className="link" onClick={() => go("automation")}>View full log</button>}>
       {latest.length ? (
         <ol tabIndex={0} aria-label="Latest events, newest first" className="min-h-0 flex-1 overflow-y-auto">
-          {latest.map((event, i) => (
-            <li key={`${event.time}-${latest.length - i}`} className="flex gap-3 border-b border-line py-2 last:border-0">
+          {latest.map((event) => (
+            <li key={event.id} className="rise-in flex gap-3 border-b border-line py-2 last:border-0">
               <span aria-hidden className={`mt-1.5 size-2.5 shrink-0 rounded-full ${DOTS[event.kind]}`} />
               <time className="shrink-0 text-sm leading-[1.6] text-soft">{clock(event.time)}</time>
               <span className="min-w-0 break-words">{event.text}</span>

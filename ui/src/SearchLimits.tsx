@@ -53,7 +53,7 @@ export function SearchLimits() {
   const number = { inputMode: "numeric", className: "field" } as const;
 
   return (
-    <Card icon={SlidersHorizontal} title="Search & limits" note="Which jobs the automation looks for, and how many it applies to">
+    <Card icon={SlidersHorizontal} title="Search & limits" note="Which jobs the automation looks for, and how many it applies to" tour="search">
       <form className="grid gap-x-5 gap-y-4 lg:grid-cols-[1fr_1.6fr]" onSubmit={(event) => { event.preventDefault(); void save(); }}>
         <Field label="Job keywords" hint="One per line, such as Python Developer">
           {(p) => <textarea {...p} rows={7} className="field resize-y" {...text("search_queries")} />}

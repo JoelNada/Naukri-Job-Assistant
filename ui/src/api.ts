@@ -25,6 +25,7 @@ export interface Run {
   counts: Record<string, number>;
 }
 export interface Activity {
+  id: number;
   time: string;
   kind: "info" | "success" | "skip" | "error";
   text: string;
@@ -41,7 +42,12 @@ export interface Status {
     gemini: boolean;
     resume: string | null;
   };
+  update: { version: string; notes: string[] } | null;
   revision: number;
+}
+export interface AppInfo {
+  version: string;
+  upgradedFrom: string | null;
 }
 export interface Kpi {
   value: number;
@@ -127,6 +133,10 @@ export const api = {
   status: () => call<Status>("get_status"),
   data: () => call<Data>("get_data"),
   settings: () => call<Settings>("get_settings"),
+  appInfo: () => call<AppInfo>("get_app_info"),
+  markVersionSeen: () => call<null>("mark_version_seen"),
+  checkForUpdates: () => call<string>("check_for_updates"),
+  openUpdate: () => call<null>("open_update"),
   log: () => call<string[]>("get_log"),
   startRun: (dryRun: boolean) => call<null>("start_run", dryRun),
   stopRun: () => call<null>("stop_run"),

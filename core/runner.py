@@ -42,7 +42,8 @@ class AutomationRunner:
         self.message = ""  # why the last task stopped early, for the user
         self.counts: Counter[str] = Counter()
         self.scanned = 0
-        self.activity: deque[dict[str, str]] = deque(maxlen=200)
+        self.activity: deque[dict[str, Any]] = deque(maxlen=200)
+        self._notes = 0
         self.stop_event = threading.Event()
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
@@ -83,7 +84,8 @@ class AutomationRunner:
 
     def note(self, kind: str, text: str) -> None:
         """Add a line to Live activity. Kinds: info, success, skip, error."""
-        self.activity.append({"time": datetime.now().isoformat(timespec="seconds"), "kind": kind, "text": text})
+        self._notes += 1
+        self.activity.append({"id": self._notes, "time": datetime.now().isoformat(timespec="seconds"), "kind": kind, "text": text})
 
     def _require_idle(self) -> None:
         if self._thread and self._thread.is_alive():

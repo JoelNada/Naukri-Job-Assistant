@@ -2,6 +2,7 @@ import { FileText, Mail, Sparkles, UserRound } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, ApiError, type Settings } from "./api";
 import { Card, Field } from "./components";
+import { useHighlight } from "./motion";
 import { PageHead } from "./pages";
 import { useStore } from "./store";
 
@@ -18,11 +19,24 @@ const PROFILE: [string, string, string?][] = [
 
 export function SettingsPage() {
   const [tab, setTab] = useState<"profile" | "email">("profile");
+  const { info, startTour, act } = useStore();
+  const [checking, setChecking] = useState(false);
+  const check = async () => {
+    setChecking(true);
+    await act(api.checkForUpdates, (text) => text);
+    setChecking(false);
+  };
+  const { menu, highlight } = useHighlight<HTMLDivElement>(tab);
   const tabs = [["profile", "Profile & Gemini AI"], ["email", "Email notifications"]] as const;
   return (
     <div className="mx-auto max-w-4xl">
-      <PageHead title="Settings" note="Saved on this computer. Keys and passwords are kept in Windows Credential Manager." />
-      <div role="tablist" aria-label="Settings sections" className="mb-4 flex gap-6 border-b border-line">
+      <PageHead title="Settings" note="Saved on this computer. Keys and passwords are kept in Windows Credential Manager.">
+        <span className="text-soft">Version {info.version}</span>
+        <button type="button" className="btn" onClick={startTour}>What's new</button>
+        <button type="button" className="btn" disabled={checking} onClick={() => void check()}>{checking ? "Checking" : "Check for updates"}</button>
+      </PageHead>
+      <div ref={menu} role="tablist" aria-label="Settings sections" data-rise data-tour="settings" className="relative mb-4 flex gap-6 border-b border-line">
+        <span ref={highlight} aria-hidden className="highlight border-b-2 border-brand" />
         {tabs.map(([id, label]) => (
           <button
             key={id}
@@ -38,7 +52,7 @@ export function SettingsPage() {
               setTab(other);
               document.getElementById(`tab-${other}`)!.focus();
             }}
-            className={`-mb-px border-b-2 pb-2 text-base font-medium ${tab === id ? "border-brand text-ink" : "border-transparent text-soft hover:text-ink"}`}
+            className={`relative -mb-px pb-2.5 text-base font-medium ${tab === id ? "text-ink" : "text-soft hover:text-ink"}`}
           >
             {label}
           </button>

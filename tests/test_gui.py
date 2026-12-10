@@ -11,6 +11,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+import requests
 from playwright.sync_api import expect, sync_playwright
 
 import config
@@ -21,6 +22,7 @@ from core.browser import find_local_browser_executable
 from core.insights import build_insights
 from core.job_scraper import JobListing
 from core.tracker import JobTracker
+from core.updates import APP_VERSION, RELEASES_URL
 
 PAGE = Path(gui_app.__file__).parent / "ui" / "dist" / "index.html"
 
@@ -31,7 +33,7 @@ class AppTestCase(unittest.TestCase):
         for path in (config.APPLIED_JOBS_FILE, config.USER_CONFIG_FILE):
             path.unlink(missing_ok=True)
             self.addCleanup(path.unlink, missing_ok=True)
-        settings = {"dry_run": True, "daily_cap": 2, "search_queries": ["Dev"], "resume_match_filter_enabled": False}
+        settings = {"last_seen_version": APP_VERSION, "dry_run": True, "daily_cap": 2, "search_queries": ["Dev"], "resume_match_filter_enabled": False}
         config.save_user_config({**config.get_default_user_config(), **settings})
         original = config.apply_user_config
 
@@ -266,6 +268,66 @@ class TestSettings(AppTestCase):
 
 
 @unittest.skipUnless(PAGE.exists(), "build the interface first: npm run build in ui/")
+def release(tag: str, **fields) -> Mock:
+    reply = Mock(status_code=200)
+    reply.json.return_value = {"tag_name": tag, "body": "## Changes\n- **Faster** search", "assets": [], **fields}
+    return reply
+
+
+class TestVersions(AppTestCase):
+    def restart(self) -> str | None:
+        self.api = gui_app.Api(gui_app.MemoryLogHandler())
+        return self.call("get_app_info")["upgradedFrom"]
+
+    def check(self, reply: Mock) -> dict | None:
+        with patch("core.updates.requests.get", return_value=reply):
+            self.call("check_for_updates")
+        return self.call("get_status")["update"]
+
+    def test_only_newer_releases_are_offered(self) -> None:
+        self.assertEqual(self.check(release("v99.0.0"))["version"], "99.0.0")
+        for tag in (f"v{APP_VERSION}", "v1.0.0", "v99.0.0-beta", "nightly"):
+            self.assertIsNone(self.check(release(tag)), tag)
+        self.assertIsNone(self.check(Mock(status_code=404)))
+
+    def test_download_never_leaves_the_project_releases(self) -> None:
+        name = "NaukriJobAssistant_Setup.exe"
+        good = f"{RELEASES_URL}download/v99.0.0/{name}"
+        for url, opened in ((good, good), (f"https://example.com/{name}", f"{RELEASES_URL}latest")):
+            self.check(release("v99.0.0", assets=[{"name": name, "browser_download_url": url}]))
+            with patch("gui_app.webbrowser.open") as browser:
+                self.call("open_update")
+            browser.assert_called_once_with(opened)
+
+    def test_failed_check_is_explained(self) -> None:
+        with patch("core.updates.requests.get", side_effect=requests.ConnectionError("offline")):
+            reply = self.api.check_for_updates()
+        self.assertFalse(reply["ok"])
+        self.assertIn("internet connection", reply["error"])
+
+    def test_upgrade_is_explained_until_seen(self) -> None:
+        config.save_user_config({k: v for k, v in config.load_user_config().items() if k != "last_seen_version"})
+        self.assertEqual(self.restart(), "1.0.0")
+        self.assertEqual(self.restart(), "1.0.0")
+        self.call("mark_version_seen")
+        self.assertIsNone(self.restart())
+
+    def test_saving_settings_keeps_the_seen_version(self) -> None:
+        self.call("save_settings", {"daily_cap": 5})
+        self.assertIsNone(self.restart())
+
+    def test_unreadable_settings_are_not_overwritten_at_start(self) -> None:
+        config.USER_CONFIG_FILE.write_text("{broken", encoding="utf-8")
+        self.assertIsNone(self.restart())
+        if config.USER_CONFIG_FILE.exists():
+            self.assertEqual(config.USER_CONFIG_FILE.read_text(encoding="utf-8"), "{broken")
+
+    def test_new_user_is_not_treated_as_upgraded_later(self) -> None:
+        config.USER_CONFIG_FILE.unlink()
+        self.assertIsNone(self.restart())
+        self.assertIsNone(self.restart())
+
+
 class TestInterface(AppTestCase):
     """Clicks through the built page in a real browser, connected to the real bridge."""
 
@@ -305,6 +367,42 @@ class TestInterface(AppTestCase):
             expect(self.page.get_by_role("heading", level=1)).to_be_visible()
         expect(self.page.get_by_role("heading", name="Search & limits")).to_be_visible()
 
+    def test_tour_visits_every_change_and_is_shown_once(self) -> None:
+        self.api._upgraded_from = "1.0.0"
+        self.open()
+        expect(self.page.get_by_role("button", name="Show me")).to_be_focused()
+        self.click("Show me")
+        tour = self.page.get_by_role("dialog")
+        for step in range(1, 7):
+            expect(tour.get_by_text(f"{step} of 6")).to_be_visible()
+            self.page.wait_for_timeout(700)
+            # The highlight must sit on a real section, and the top bar must stay in place.
+            light, card = (self.page.locator(name).bounding_box() for name in (".tour-light", ".tour-card"))
+            self.assertGreater(light["width"], 100, step)
+            self.assertEqual(self.page.locator("header").first.bounding_box()["y"], 0, step)
+            self.assertGreaterEqual(card["x"], 0)
+            self.assertLessEqual(card["y"] + card["height"], 940)
+            self.click("Next" if step < 6 else "Done")
+        expect(tour).to_have_count(0)
+        expect(self.page.get_by_role("heading", name="Automation control")).to_be_visible()
+        self.page.wait_for_timeout(300)
+        self.assertEqual(config.load_user_config()["last_seen_version"], APP_VERSION)
+        self.open()
+        expect(tour).to_have_count(0)
+
+    def test_update_notice_can_wait_or_open_the_download(self) -> None:
+        self.api._updates.available = {"version": "99.0.0", "notes": ["Faster search"], "url": RELEASES_URL + "latest"}
+        self.open()
+        notice = self.page.get_by_role("status", name="Update available")
+        expect(notice).to_contain_text("Faster search")
+        self.click("Later")
+        expect(notice).to_have_count(0)
+        self.open()
+        with patch("gui_app.webbrowser.open") as browser:
+            self.click("Download update")
+            expect(notice).to_have_count(0)
+        browser.assert_called_once_with(RELEASES_URL + "latest")
+
     def test_logo_opens_the_dashboard(self) -> None:
         self.open()
         self.page.get_by_label("Sidebar").get_by_role("button", name="Settings").click()
@@ -326,6 +424,8 @@ class TestInterface(AppTestCase):
         self.click("Start automation")
         self.click("Cancel")
         self.mocks["open_browser"].assert_not_called()
+        self.click("Start automation")
+        self.page.keyboard.press("Escape")
         self.click("Start automation")
         self.click("Start applying")
         self.wait_for_run()

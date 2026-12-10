@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { api, ApiError, type Data, type PageId, type Settings, type Stage, type Status } from "./api";
+import { api, ApiError, type AppInfo, type Data, type PageId, type Settings, type Stage, type Status } from "./api";
+import { changePage } from "./motion";
 
 export interface JobFilter {
   search: string;
@@ -10,6 +11,11 @@ export interface Store {
   data: Data;
   settings: Settings;
   setSettings: (settings: Settings) => void;
+  info: AppInfo;
+  /** While set, the what's new tour is open and covers releases after this version. */
+  tourSince: string | null;
+  startTour: () => void;
+  endTour: () => void;
   page: PageId;
   go: (page: PageId) => void;
   filter: JobFilter;
@@ -32,7 +38,9 @@ export function useCreateStore(): Store | string | null {
   const [data, setData] = useState<Data | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [fatal, setFatal] = useState("");
-  const [page, go] = useState<PageId>("dashboard");
+  const [page, setPage] = useState<PageId>("dashboard");
+  const [info, setInfo] = useState<AppInfo | null>(null);
+  const [tourSince, setTourSince] = useState<string | null>(null);
   const [filter, setFilter] = useState<JobFilter>({ search: "", stage: "all" });
   const [toast, setToast] = useState<Store["toast"]>(null);
   const saveSearch = useRef<(() => Promise<boolean>) | null>(null);
@@ -61,6 +69,13 @@ export function useCreateStore(): Store | string | null {
       if (!stopped) timer = window.setTimeout(poll, 1000);
     };
     api.settings().then(setSettings, (error: Error) => setFatal(error.message));
+    api.appInfo().then(
+      (next) => {
+        setInfo(next);
+        setTourSince(next.upgradedFrom);
+      },
+      (error: Error) => setFatal(error.message),
+    );
     void poll();
     return () => {
       stopped = true;
@@ -90,14 +105,23 @@ export function useCreateStore(): Store | string | null {
     [refresh],
   );
 
-  const showApplications = useCallback((next: Partial<JobFilter>) => {
-    setFilter({ search: "", stage: "all", ...next });
-    go("applications");
-  }, []);
+  const go = useCallback((next: PageId) => (next === page ? undefined : changePage(() => setPage(next))), [page]);
+  const showApplications = useCallback(
+    (next: Partial<JobFilter>) => {
+      setFilter({ search: "", stage: "all", ...next });
+      go("applications");
+    },
+    [go],
+  );
+  const endTour = () => {
+    setTourSince(null);
+    go("dashboard");
+    void act(api.markVersionSeen);
+  };
 
-  if (!status || !data || !settings) return fatal || null;
+  if (!status || !data || !settings || !info) return fatal || null;
   return {
-    status, data, settings, setSettings, page, go, filter, showApplications, refresh, act, toast,
+    status, data, settings, setSettings, info, tourSince, startTour: () => setTourSince(info.version), endTour, page, go, filter, showApplications, refresh, act, toast,
     dismissToast: () => setToast(null), saveSearch,
   };
 }

@@ -37,12 +37,14 @@ interface CardProps {
   note?: string;
   action?: ReactNode;
   className?: string;
+  /** Lets the what's new tour point at this card. */
+  tour?: string;
   children: ReactNode;
 }
-export function Card({ icon: Icon, title, note, action, className = "", children }: CardProps) {
+export function Card({ icon: Icon, title, note, action, className = "", tour, children }: CardProps) {
   const id = useId();
   return (
-    <section aria-labelledby={id} className={`card flex min-w-0 flex-col p-4 ${className}`}>
+    <section aria-labelledby={id} data-tour={tour} className={`card flex min-w-0 flex-col p-4 ${className}`}>
       <header className="mb-3 flex items-start gap-3">
         {Icon && <Icon aria-hidden className="mt-0.5 size-5 shrink-0 text-brand" strokeWidth={1.75} />}
         <div className="min-w-0 flex-1">
@@ -92,9 +94,9 @@ export function Switch({ label, hint, checked, onChange, disabled, inverse }: Sw
         aria-describedby={hint && `${id}-hint`}
         disabled={disabled}
         onClick={() => onChange(!checked)}
-        className={`h-6 w-11 shrink-0 rounded-full p-0.5 transition-colors disabled:opacity-60 ${track}`}
+        className={`h-6 w-11 shrink-0 group rounded-full p-0.5 transition-colors disabled:opacity-60 ${track}`}
       >
-        <span className={`block size-5 rounded-full bg-white transition-transform ${checked ? "translate-x-5" : ""}`} />
+        <span className={`block h-5 w-5 rounded-full bg-white transition-all duration-400 ease-spring group-active:w-6 ${checked ? "translate-x-5 group-active:translate-x-4" : ""}`} />
       </button>
     </div>
   );
@@ -119,22 +121,34 @@ export function Field({ label, hint, error, className = "", children }: FieldPro
   );
 }
 
-export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+interface DialogProps {
+  title: string;
+  /** Called once the closing animation has finished. */
+  onClose: () => void;
+  children: (close: () => void) => ReactNode;
+}
+export function Dialog({ title, onClose, children }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
   useEffect(() => {
     const dialog = ref.current!;
     if (!dialog.open) dialog.showModal();
   }, []);
+  // It stays modal while it fades out, so a quick click cannot reach the page and be lost.
+  const close = () => {
+    const dialog = ref.current!;
+    dialog.dataset.closing = "";
+    void Promise.allSettled(dialog.getAnimations().map((animation) => animation.finished)).then(() => dialog.close());
+  };
   return (
-    <dialog ref={ref} aria-labelledby={id} onClose={onClose} className="m-auto w-[min(30rem,92vw)] rounded-xl bg-surface p-5 text-ink">
+    <dialog ref={ref} aria-labelledby={id} onClose={onClose} onCancel={(event) => { event.preventDefault(); close(); }} className="window m-auto w-[min(30rem,92vw)] rounded-xl bg-surface p-5 text-ink">
       <div className="mb-4 flex items-start justify-between gap-3">
         <h2 id={id} className="text-xl font-semibold">{title}</h2>
-        <button type="button" aria-label="Close" onClick={() => ref.current!.close()} className="rounded p-1 text-soft hover:text-ink">
+        <button type="button" aria-label="Close" onClick={close} className="rounded p-1 text-soft hover:text-ink">
           <X aria-hidden className="size-5" />
         </button>
       </div>
-      {children}
+      {children(close)}
     </dialog>
   );
 }
@@ -144,10 +158,10 @@ function InterviewDialog({ job, onClose }: { job: Job; onClose: () => void }) {
   const [when, setWhen] = useState(job.interviewAt?.slice(0, 16) ?? "");
   return (
     <Dialog title="Schedule interview" onClose={onClose}>
-      <form
+      {(close) => <form
         onSubmit={async (event) => {
           event.preventDefault();
-          if (await act(() => api.setStage(job.id, "interview", when), "Interview saved")) onClose();
+          if (await act(() => api.setStage(job.id, "interview", when), "Interview saved")) close();
         }}
       >
         <p className="mb-4">{job.title}, {job.company}</p>
@@ -157,7 +171,7 @@ function InterviewDialog({ job, onClose }: { job: Job; onClose: () => void }) {
         <div className="mt-5 flex justify-end">
           <button className="btn btn-primary">Save interview</button>
         </div>
-      </form>
+      </form>}
     </Dialog>
   );
 }
@@ -188,7 +202,7 @@ export function JobMenu({ job }: { job: Job }) {
       <button ref={button} type="button" popoverTarget={id} aria-label={`Actions for ${job.title} at ${job.company}`} className="rounded p-1 text-soft hover:bg-paper hover:text-ink">
         <EllipsisVertical aria-hidden className="size-5" />
       </button>
-      <div ref={menu} id={id} popover="auto" onToggle={place} className="fixed m-0 w-52 rounded-lg border border-line bg-surface p-1.5 text-left text-ink shadow-lg">
+      <div ref={menu} id={id} popover="auto" onToggle={place} className="menu origin-top-right fixed m-0 w-52 rounded-lg border border-line bg-surface p-1.5 text-left text-ink shadow-lg">
         {job.hasLink && <button className={item} onClick={run(() => void act(() => api.openJob(job.id)))}>Open job page</button>}
         <button className={item} onClick={run(() => setScheduling(true))}>Schedule interview</button>
         <p className="mt-1.5 border-t border-line px-2.5 pt-2 pb-1 text-sm text-soft">Move to</p>

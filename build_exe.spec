@@ -16,6 +16,7 @@ a = Analysis(
         ("assets/app_icon.ico", "assets"),
         ("assets/app_icon.png", "assets"),
         ("ui/dist/index.html", "ui/dist"),
+        ("VERSION", "."),
     ],
     hiddenimports=[
         "playwright.sync_api",
