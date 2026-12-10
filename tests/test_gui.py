@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -139,16 +140,17 @@ class TestGui(unittest.TestCase):
         self.app.smtp_user_var.set("a@example.com")
         self.app.smtp_pass_var.set("FAKE")
         self.app.notify_to_var.set("b@example.com")
-        ticks = []
+        window_responded = threading.Event()
+        results = []
 
-        def tick() -> None:
-            ticks.append(1)
-            self.app.after(20, tick)
+        def slow_send(**_kwargs) -> None:
+            # Only the window's own thread can set the event, so this fails if sending blocks it.
+            self.app.after(0, window_responded.set)
+            results.append(window_responded.wait(5))
 
-        with patch.object(gui_app, "_send_email", side_effect=lambda **_k: time.sleep(1)):
-            self.app.after(0, tick)
+        with patch.object(gui_app, "_send_email", side_effect=slow_send):
             self.drive(self.app.test_email_btn.invoke, lambda: self.mocks["messagebox"].showinfo.called)
-        self.assertGreater(len(ticks), 10)
+        self.assertEqual(results, [True])
 
     def test_wizard_does_not_return_after_being_skipped(self) -> None:
         config.USER_CONFIG_FILE.unlink()
