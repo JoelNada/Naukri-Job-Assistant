@@ -17,6 +17,7 @@ STATUS_LABELS = {
     "skipped_unknown_question": "Unknown question",
     "blocked": "Blocked by Naukri",
     "failed": "Failed",
+    "manual": "Added by you",
 }
 
 

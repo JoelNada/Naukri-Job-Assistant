@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 from dotenv import load_dotenv
 
+from core.file_access import retry_if_busy
 from core.secret_store import SECRET_KEYS, get_secret, set_secret
 
 logger = logging.getLogger(__name__)
@@ -241,7 +242,7 @@ def _write_user_config_file(cfg: dict[str, Any]) -> None:
     public = {k: v for k, v in cfg.items() if k not in SECRET_KEYS}
     tmp_path = USER_CONFIG_FILE.with_suffix(".tmp")
     tmp_path.write_text(json.dumps(public, indent=2, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp_path, USER_CONFIG_FILE)
+    retry_if_busy(lambda: os.replace(tmp_path, USER_CONFIG_FILE))
 
 
 def _keep_corrupt_copy() -> None:
@@ -276,7 +277,7 @@ def load_user_config() -> dict[str, Any]:
     cfg = get_default_user_config()
     if USER_CONFIG_FILE.exists():
         try:
-            stored = json.loads(USER_CONFIG_FILE.read_text(encoding="utf-8"))
+            stored = json.loads(retry_if_busy(lambda: USER_CONFIG_FILE.read_text(encoding="utf-8")))
             if not isinstance(stored, dict):
                 raise ValueError("settings file is not a JSON object")
             merged = {**cfg, **stored}

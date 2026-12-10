@@ -7,15 +7,15 @@ playwright_datas, playwright_binaries, playwright_hidden = collect_all("playwrig
 keyring_datas, keyring_binaries, keyring_hidden = collect_all("keyring")
 genai_datas, genai_binaries, genai_hidden = collect_all("google.genai")
 pypdf_datas, pypdf_binaries, pypdf_hidden = collect_all("pypdf")
-ctk_datas, ctk_binaries, ctk_hidden = collect_all("customtkinter")
 
 a = Analysis(
     ["gui_app.py"],
     pathex=[],
-    binaries=playwright_binaries + keyring_binaries + genai_binaries + pypdf_binaries + ctk_binaries,
-    datas=playwright_datas + keyring_datas + genai_datas + pypdf_datas + ctk_datas + [
+    binaries=playwright_binaries + keyring_binaries + genai_binaries + pypdf_binaries,
+    datas=playwright_datas + keyring_datas + genai_datas + pypdf_datas + [
         ("assets/app_icon.ico", "assets"),
         ("assets/app_icon.png", "assets"),
+        ("ui/dist/index.html", "ui/dist"),
     ],
     hiddenimports=[
         "playwright.sync_api",
@@ -23,14 +23,13 @@ a = Analysis(
         "google.genai",
         "pypdf",
         "rapidfuzz",
-        "customtkinter",
-        "PIL",
+        "webview",
+        "clr",
     ]
     + playwright_hidden
     + keyring_hidden
     + genai_hidden
-    + pypdf_hidden
-    + ctk_hidden,
+    + pypdf_hidden,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
@@ -38,6 +37,7 @@ a = Analysis(
         "profile_data",
         "save_session",
         "pytest",
+        "tkinter",
     ],
     noarchive=False,
 )

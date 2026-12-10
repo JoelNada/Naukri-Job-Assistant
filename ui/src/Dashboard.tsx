@@ -1,0 +1,378 @@
+import {
+  Bookmark, Calendar, CalendarCheck, ChevronRight, CircleCheck, CircleX, FileText, Globe, Hourglass, Layers, List, Play, Plus, Radio,
+  Send, Sparkles, Square, TrendingUp, Trophy, UserRound, Zap, type LucideIcon,
+} from "lucide-react";
+import { Fragment, useState, type ReactNode } from "react";
+import { api, type Activity, type Kpi, type Settings, type Stage } from "./api";
+import { ActivityChart, Card, CompanyMark, Dialog, Empty, Field, JobTable, RangePicker, STAGES, Switch, Tag } from "./components";
+import { clock, dayAndTime, duration, greeting, plural, shortDate, todayLabel } from "./format";
+import { SearchLimits } from "./SearchLimits";
+import { useStore } from "./store";
+
+export function Dashboard() {
+  const { data, settings } = useStore();
+  const name = settings.candidate_profile.full_name?.split(" ")[0];
+  return (
+    <>
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-3xl leading-tight font-semibold">{greeting()}{name && `, ${name}`}</h1>
+          <p className="text-soft">Your job search and application workspace</p>
+        </div>
+        <p className="flex items-center gap-2 rounded-md border border-line bg-surface px-3 py-1.5 font-medium">
+          <Calendar aria-hidden className="size-4 text-brand" />{todayLabel()}
+        </p>
+      </div>
+
+      <div className="mb-4 grid grid-cols-2 gap-4 @4xl:grid-cols-4">
+        <KpiCard icon={Send} label="Applications" kpi={data.insights.kpis.applications} percent tone="bg-brand-tint text-brand" />
+        <KpiCard icon={CalendarCheck} label="Interviews" kpi={data.insights.kpis.interviews} stage="interview" tone="bg-sky-tint text-sky" />
+        <KpiCard icon={Trophy} label="Offers" kpi={data.insights.kpis.offers} stage="offer" tone="bg-marigold-tint text-marigold-ink" />
+        <KpiCard icon={CircleX} label="Rejections" kpi={data.insights.kpis.rejections} stage="rejected" percent fewerIsBetter tone="bg-brick-tint text-brick" />
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
+        <div className="grid min-w-0 gap-4">
+          <div className="grid gap-4 xl:grid-cols-[1.08fr_1fr]">
+            <ActivityCard />
+            <Pipeline />
+          </div>
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-[1.15fr_1fr_1.1fr]">
+            <SetupStatus />
+            <LastRun />
+            <UpcomingInterviews />
+          </div>
+          <RecentApplications />
+        </div>
+        <div className="flex min-w-0 flex-col gap-4">
+          <AutomationControl />
+          <LiveActivity />
+        </div>
+      </div>
+
+      <div className="mt-4"><SearchLimits /></div>
+    </>
+  );
+}
+
+interface KpiProps {
+  icon: LucideIcon;
+  label: string;
+  kpi: Kpi;
+  tone: string;
+  stage?: Stage;
+  percent?: boolean;
+  fewerIsBetter?: boolean;
+}
+function KpiCard({ icon: Icon, label, kpi, tone, stage, percent, fewerIsBetter }: KpiProps) {
+  const { showApplications } = useStore();
+  const change = kpi.value - kpi.previous;
+  const good = fewerIsBetter ? change < 0 : change > 0;
+  const size = percent && kpi.previous ? `${Math.round((Math.abs(change) / kpi.previous) * 100)}%` : Math.abs(change);
+  return (
+    <button type="button" onClick={() => showApplications({ stage: stage ?? "all" })} className="card group flex items-center gap-4 p-4 text-left hover:border-soft">
+      <span className={`grid size-14 shrink-0 place-items-center rounded-lg ${tone}`}><Icon aria-hidden className="size-7" strokeWidth={1.6} /></span>
+      <span className="min-w-0 flex-1">
+        <span className="block font-medium">{label}</span>
+        <span className="flex items-center gap-2">
+          <span className="text-3xl leading-none font-semibold">{kpi.value}</span>
+          <span className={`text-sm font-medium ${!change ? "text-soft" : good ? "text-brand" : "text-brick"}`} title="Compared with the 30 days before">
+            {change ? `${change > 0 ? "+" : "−"}${size}` : "No change"}
+          </span>
+        </span>
+        <span className="mt-1 block text-sm text-soft">Last 30 days</span>
+      </span>
+      <ChevronRight aria-hidden className="size-5 self-start text-soft group-hover:text-ink" />
+    </button>
+  );
+}
+
+function ActivityCard() {
+  const { data } = useStore();
+  const [range, setRange] = useState<"7" | "30" | "90">("30");
+  return (
+    <Card icon={TrendingUp} title="Application activity" note="Applications sent per day" action={<RangePicker value={range} onChange={setRange} />}>
+      <ActivityChart days={data.insights.activity[range]} />
+    </Card>
+  );
+}
+
+const PIPELINE: [Stage, LucideIcon][] = [["saved", Bookmark], ["applied", Send], ["under_review", Hourglass], ["interview", Calendar], ["offer", Trophy]];
+
+function Pipeline() {
+  const { data, showApplications } = useStore();
+  return (
+    <Card icon={Layers} title="Application pipeline" note="Track your applications across stages">
+      <div className="flex flex-1 items-stretch gap-0.5">
+        {PIPELINE.map(([stage, Icon], i) => (
+          <Fragment key={stage}>
+            {i > 0 && <ChevronRight aria-hidden className="size-4 shrink-0 self-center text-soft" />}
+            <button type="button" onClick={() => showApplications({ stage })} className={`flex min-w-0 flex-1 flex-col items-center justify-center gap-1.5 rounded-lg px-0.5 py-3 hover:outline hover:outline-current ${STAGES[stage].tone}`}>
+              <Icon aria-hidden className="size-6" strokeWidth={1.6} />
+              <span className="flex min-h-9 items-center text-center text-sm leading-tight font-medium">{STAGES[stage].label}</span>
+              <span className="text-2xl leading-none font-semibold">{data.insights.pipeline[stage]}</span>
+            </button>
+          </Fragment>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
+function SetupRow({ icon: Icon, name, detail, ready, action }: { icon: LucideIcon; name: string; detail: string; ready: boolean; action?: ReactNode }) {
+  return (
+    <li className="flex items-center gap-3 border-b border-line py-2 last:border-0 last:pb-0">
+      <Icon aria-hidden className="size-5 shrink-0 text-soft" strokeWidth={1.75} />
+      <div className="min-w-0 flex-1">
+        <p className="leading-tight font-medium">{name}</p>
+        <p className="truncate text-sm text-soft" title={detail}>{detail}</p>
+      </div>
+      {ready ? <Tag tone="bg-brand-tint text-brand-deep">Ready</Tag> : action}
+    </li>
+  );
+}
+
+function SetupStatus() {
+  const { status, go, act } = useStore();
+  const { session, browser, gemini, resume } = status.setup;
+  const busy = status.state !== "idle";
+  const small = "btn h-7 px-2.5 text-sm";
+  const login =
+    status.state === "login" ? "Log in, then close that window"
+    : status.state === "checking" ? "Checking your login"
+    : session.checked_at ? `${session.logged_in ? "Logged in" : "Logged out"}, checked ${dayAndTime(session.checked_at).replace("Today", "today")}`
+    : "Log in once to begin";
+  return (
+    <Card icon={CircleCheck} title="Automation status" note="Check the readiness of required components">
+      <ul className="-mt-1">
+        <SetupRow icon={UserRound} name="Naukri session" detail={login} ready={!!session.logged_in && !busy} action={busy ? <Tag tone="bg-mute-tint text-soft">In use</Tag> : <button className={small} onClick={() => void act(api.openLogin)}>Log in</button>} />
+        <SetupRow icon={Globe} name="Browser" detail={browser ?? "Install Google Chrome or Edge"} ready={!!browser} action={<Tag tone="bg-brick-tint text-brick">Missing</Tag>} />
+        <SetupRow icon={Sparkles} name="Gemini AI" detail={gemini ? "API key saved" : "Needed to answer questions"} ready={gemini} action={<button className={small} onClick={() => go("settings")}>Add key</button>} />
+        <SetupRow icon={FileText} name="Resume" detail={resume ?? "No file chosen"} ready={!!resume} action={<button className={small} onClick={() => go("settings")}>Choose</button>} />
+      </ul>
+    </Card>
+  );
+}
+
+export const RUN_TONES = { completed: "bg-brand-tint text-brand-deep", stopped: "bg-marigold-tint text-marigold-ink", failed: "bg-brick-tint text-brick" };
+export const RUN_LABELS = { completed: "Completed", stopped: "Stopped", failed: "Did not finish" };
+
+/** Splits a run's results into the four figures shown for it. */
+export function runFigures(counts: Record<string, number>, dryRun: boolean) {
+  const total = Object.values(counts).reduce((sum, n) => sum + n, 0);
+  const done = counts[dryRun ? "dry_run" : "applied"] ?? 0;
+  const failed = (counts.failed ?? 0) + (counts.blocked ?? 0);
+  return { done, failed, skipped: total - done - failed };
+}
+
+function LastRun() {
+  const { data, go } = useStore();
+  const run = data.runs[0];
+  if (!run) {
+    return (
+      <Card icon={Play} title="Last run" note="Most recent automation run">
+        <Empty>No runs yet. Start with a dry run: it finds jobs and checks them without applying.</Empty>
+      </Card>
+    );
+  }
+  const { done, skipped, failed } = runFigures(run.counts, run.dry_run);
+  const figures: [number, string, string][] = [[run.scanned, "Scanned", ""], [done, run.dry_run ? "Ready" : "Applied", ""], [skipped, "Skipped", ""], [failed, "Failed", failed ? "text-brick" : ""]];
+  return (
+    <Card icon={Play} title="Last run" note="Most recent automation run">
+      <div className="mb-1 flex flex-wrap gap-2">
+        <Tag tone={RUN_TONES[run.status]}>{RUN_LABELS[run.status]}</Tag>
+        {run.dry_run && <Tag tone="bg-mute-tint text-soft">Dry run</Tag>}
+      </div>
+      <p className="text-sm text-soft">{dayAndTime(run.started_at)}, took {duration(run.started_at, run.finished_at)}</p>
+      <dl className="my-3 grid grid-cols-4 divide-x divide-line">
+        {figures.map(([value, label, tone]) => (
+          <div key={label} className="flex flex-col-reverse items-center">
+            <dt className="text-sm text-soft">{label}</dt>
+            <dd className={`text-xl leading-tight font-semibold ${tone}`}>{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <button className="btn mt-auto w-full" onClick={() => go("automation")}><List aria-hidden className="size-4" />View run history</button>
+    </Card>
+  );
+}
+
+function UpcomingInterviews() {
+  const { data, go } = useStore();
+  const now = new Date();
+  const upcoming = data.jobs
+    .filter((job) => job.interviewAt && new Date(job.interviewAt) >= now)
+    .sort((a, b) => a.interviewAt!.localeCompare(b.interviewAt!));
+  return (
+    <Card icon={Calendar} title="Upcoming interviews" note="Your scheduled interviews" className="md:col-span-2 xl:col-span-1">
+      {upcoming.length ? (
+        <ul className="-mt-1">
+          {upcoming.slice(0, 3).map((job) => (
+            <li key={job.id} className="flex items-center gap-3 border-b border-line py-2 last:border-0">
+              <CompanyMark name={job.company} />
+              <div className="min-w-0 flex-1">
+                <p className="truncate leading-tight font-medium">{job.company}</p>
+                <p className="truncate text-sm text-soft">{job.title}</p>
+              </div>
+              <div className="shrink-0 text-right">
+                <p className="leading-tight font-medium">{shortDate(job.interviewAt!)}</p>
+                <p className="text-sm text-soft">{clock(job.interviewAt!)}</p>
+              </div>
+            </li>
+          ))}
+          {upcoming.length > 3 && <li className="pt-1"><button className="link" onClick={() => go("interviews")}>View all {upcoming.length}</button></li>}
+        </ul>
+      ) : (
+        <Empty>Nothing scheduled. When a recruiter calls, open a job's menu and choose Schedule interview.</Empty>
+      )}
+    </Card>
+  );
+}
+
+function RecentApplications() {
+  const { data, showApplications } = useStore();
+  const [adding, setAdding] = useState(false);
+  const recent = data.jobs.filter((job) => job.stage && job.stage !== "saved").slice(0, 5);
+  return (
+    <Card
+      icon={List}
+      title="Recent applications"
+      note="Your latest job applications"
+      action={
+        <div className="flex items-center gap-4">
+          <button className="btn btn-primary" onClick={() => setAdding(true)}><Plus aria-hidden className="size-4" />Add application</button>
+          <button className="link" onClick={() => showApplications({})}>View all</button>
+        </div>
+      }
+    >
+      {recent.length ? <JobTable jobs={recent} /> : <Empty>Applications appear here as the automation sends them. You can also add ones you sent yourself.</Empty>}
+      {adding && <AddApplication onClose={() => setAdding(false)} />}
+    </Card>
+  );
+}
+
+export function AddApplication({ onClose }: { onClose: () => void }) {
+  const { act } = useStore();
+  const now = new Date();
+  const today = new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+  return (
+    <Dialog title="Add application" onClose={onClose}>
+      <form
+        className="space-y-3"
+        onSubmit={async (event) => {
+          event.preventDefault();
+          const job = Object.fromEntries(new FormData(event.currentTarget)) as Record<string, string>;
+          if (await act(() => api.addApplication(job), "Application added")) onClose();
+        }}
+      >
+        <Field label="Job title">{(p) => <input {...p} name="title" required className="field" />}</Field>
+        <Field label="Company">{(p) => <input {...p} name="company" required className="field" />}</Field>
+        <Field label="Link (optional)">{(p) => <input {...p} name="url" type="url" placeholder="https://" className="field" />}</Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Stage">
+            {(p) => (
+              <select {...p} name="stage" defaultValue="applied" className="field">
+                {Object.entries(STAGES).map(([id, { label }]) => <option key={id} value={id}>{label}</option>)}
+              </select>
+            )}
+          </Field>
+          <Field label="Date">{(p) => <input {...p} name="day" type="date" required max={today} defaultValue={today} className="field" />}</Field>
+        </div>
+        <div className="flex justify-end pt-2"><button className="btn btn-primary">Add application</button></div>
+      </form>
+    </Dialog>
+  );
+}
+
+const STATES = { idle: "Idle", running: "Running", stopping: "Stopping", login: "Waiting for login", checking: "Checking login" };
+
+export function AutomationControl() {
+  const { status, settings, setSettings, act, saveSearch } = useStore();
+  const [confirming, setConfirming] = useState(false);
+  const idle = status.state === "idle";
+  const { used, cap } = status.quota;
+  const left = Math.max(0, cap - used);
+
+  const change = (changes: Partial<Settings>) => void act(async () => setSettings(await api.saveSettings(changes)));
+  const start = async (dryRun: boolean) => {
+    // Edits on the Search & limits form count, even if Save was not pressed.
+    if (saveSearch.current && !(await saveSearch.current())) return;
+    await act(() => api.startRun(dryRun));
+  };
+  const outline = "inline-flex h-9 items-center justify-center gap-2 rounded-md border border-white/35 font-medium hover:border-white disabled:opacity-45 disabled:hover:border-white/35";
+
+  return (
+    <section aria-labelledby="automation-control" className="rounded-xl bg-brand-deep p-4 text-white">
+      <header className="mb-3 flex items-center gap-3">
+        <Zap aria-hidden className="size-5 text-marigold" strokeWidth={1.75} />
+        <h2 id="automation-control" className="flex-1 text-lg font-semibold">Automation control</h2>
+        <span role="status" className="flex items-center gap-2 rounded bg-white/12 px-2 py-0.5 text-sm font-medium">
+          <span className={`size-2 rounded-full ${idle ? "bg-white/60" : "animate-pulse bg-marigold"}`} />{STATES[status.state]}
+        </span>
+      </header>
+
+      <button disabled={!idle} onClick={() => (settings.dry_run ? void start(true) : setConfirming(true))} className="mb-2.5 flex h-11 w-full items-center justify-center gap-2 rounded-md bg-marigold text-base font-semibold text-ink hover:bg-[#ffc24d] disabled:opacity-50 disabled:hover:bg-marigold">
+        <Play aria-hidden className="size-5" />Start automation
+      </button>
+      <div className="mb-3 grid grid-cols-2 gap-2.5">
+        <button disabled={!idle} onClick={() => void start(true)} className={outline}><Layers aria-hidden className="size-4" />Dry run</button>
+        <button disabled={status.state !== "running" && status.state !== "login"} onClick={() => void act(api.stopRun)} className={outline}><Square aria-hidden className="size-4" />Stop</button>
+      </div>
+      {status.message && <p role="alert" className="mb-3 rounded-md bg-white px-3 py-2 text-brick">{status.message}</p>}
+
+      <div className="mb-3 flex items-center justify-between gap-3 border-b border-white/20 pb-3">
+        <label htmlFor="mode" className="font-medium">Mode</label>
+        <select id="mode" disabled={!idle} value={settings.dry_run ? "dry" : "live"} onChange={(e) => change({ dry_run: e.target.value === "dry" })} className="h-9 rounded-md border border-white/35 bg-brand-deep px-2.5 font-medium disabled:opacity-60">
+          <option value="live">Live apply</option>
+          <option value="dry">Dry run</option>
+        </select>
+      </div>
+      <div className="space-y-3">
+        <Switch inverse label="Dry run" hint="Checks jobs without applying" disabled={!idle} checked={settings.dry_run} onChange={(dry_run) => change({ dry_run })} />
+        <Switch inverse label="Headless browser" hint="Runs without showing a window" disabled={!idle} checked={settings.headless} onChange={(headless) => change({ headless })} />
+        <Switch inverse label="Refresh Naukri profile" hint="Re-saves your headline on live runs" disabled={!idle} checked={settings.enable_profile_refresh} onChange={(enable_profile_refresh) => change({ enable_profile_refresh })} />
+      </div>
+
+      <div className="mt-3 border-t border-white/20 pt-3">
+        <div className="mb-1.5 flex items-baseline justify-between"><span className="font-medium">Daily quota</span><span className="text-lg font-semibold">{used} / {cap}</span></div>
+        <div role="progressbar" aria-label="Daily quota used" aria-valuemin={0} aria-valuemax={cap} aria-valuenow={Math.min(used, cap)} className="h-2 rounded-sm bg-white/20">
+          <div className="h-2 rounded-sm bg-marigold" style={{ width: `${Math.min(100, (used / cap) * 100)}%` }} />
+        </div>
+      </div>
+
+      {confirming && (
+        <Dialog title="Submit real applications?" onClose={() => setConfirming(false)}>
+          <p>This run can send up to {plural(left, "application")} on Naukri today. They cannot be taken back from here.</p>
+          <div className="mt-5 flex justify-end gap-2.5">
+            <button className="btn" onClick={() => setConfirming(false)}>Cancel</button>
+            <button className="btn btn-primary" onClick={() => { setConfirming(false); void start(false); }}>Start applying</button>
+          </div>
+        </Dialog>
+      )}
+    </section>
+  );
+}
+
+const DOTS: Record<Activity["kind"], string> = { info: "bg-sky", success: "bg-brand", skip: "bg-marigold", error: "bg-brick" };
+
+function LiveActivity() {
+  const { status, go } = useStore();
+  const latest = status.activity.slice(-30).reverse();
+  return (
+    <Card icon={Radio} title="Live activity" className="min-h-64 flex-1 basis-0 overflow-hidden" action={<button className="link" onClick={() => go("automation")}>View full log</button>}>
+      {latest.length ? (
+        <ol tabIndex={0} aria-label="Latest events, newest first" className="min-h-0 flex-1 overflow-y-auto">
+          {latest.map((event, i) => (
+            <li key={`${event.time}-${latest.length - i}`} className="flex gap-3 border-b border-line py-2 last:border-0">
+              <span aria-hidden className={`mt-1.5 size-2.5 shrink-0 rounded-full ${DOTS[event.kind]}`} />
+              <time className="shrink-0 text-sm leading-[1.6] text-soft">{clock(event.time)}</time>
+              <span className="min-w-0 break-words">{event.text}</span>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <Empty>Each job the automation finds, checks or applies to shows here while it runs.</Empty>
+      )}
+    </Card>
+  );
+}

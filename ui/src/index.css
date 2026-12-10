@@ -1,0 +1,85 @@
+@import "tailwindcss";
+
+/* Bottle green for action, marigold for attention, on cool paper. Colour always carries meaning. */
+@theme {
+  --font-sans: "Anek Latin Variable", "Segoe UI", sans-serif;
+  --color-paper: #edf1ef;
+  --color-surface: #ffffff;
+  --color-line: #d5ddd9;
+  --color-ink: #16302a;
+  --color-soft: #52665f;
+  --color-brand: #0d5c4a;
+  --color-brand-deep: #0a4639;
+  --color-brand-tint: #dcebe5;
+  --color-marigold: #f2b134;
+  --color-marigold-ink: #7a4b00;
+  --color-marigold-tint: #fcefcf;
+  --color-sky: #265a8f;
+  --color-sky-tint: #dde9f5;
+  --color-brick: #a83426;
+  --color-brick-tint: #f9e1dc;
+  --color-mute-tint: #e6ebe8;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-paper font-sans text-[15px] leading-snug text-ink antialiased;
+    font-variant-numeric: tabular-nums;
+  }
+  button,
+  select,
+  summary {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: not-allowed;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-sky);
+    outline-offset: 2px;
+  }
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+  dialog::backdrop {
+    background: rgb(22 48 42 / 0.45);
+  }
+}
+
+@layer components {
+  .card {
+    @apply rounded-xl border border-line bg-surface;
+  }
+  .btn {
+    @apply inline-flex h-9 items-center justify-center gap-2 rounded-md border border-line bg-surface px-3.5 font-medium whitespace-nowrap text-ink hover:border-soft disabled:opacity-50 disabled:hover:border-line;
+  }
+  .btn-primary {
+    @apply border-brand bg-brand text-white hover:border-brand-deep hover:bg-brand-deep;
+  }
+  .field {
+    @apply h-9 w-full rounded-md border border-line bg-surface px-3 text-ink placeholder:text-soft/70 hover:border-soft;
+  }
+  textarea.field {
+    @apply h-auto py-2;
+  }
+  .field[aria-invalid="true"] {
+    @apply border-brick;
+  }
+  .link {
+    @apply font-medium text-brand underline decoration-brand/35 underline-offset-4 hover:decoration-brand;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}

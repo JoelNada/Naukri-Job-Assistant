@@ -81,6 +81,14 @@ def find_local_browser_executable() -> str | None:
     return None
 
 
+def browser_name() -> str | None:
+    """Return the name of the browser the app will use, or None when neither is installed."""
+    exe = find_local_browser_executable()
+    if not exe:
+        return None
+    return "Microsoft Edge" if "msedge" in exe.lower() else "Google Chrome"
+
+
 def _require_browser_executable() -> str:
     exe = find_local_browser_executable()
     if not exe:
