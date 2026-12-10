@@ -11,11 +11,11 @@ export function UpdateCard() {
   const update = status.update;
   if (!update || update.version === later || tourSince) return null;
   return (
-    <section aria-label="Update available" role="status" className="pop-in fixed right-5 bottom-5 z-10 w-88 rounded-xl border border-line bg-surface p-4 shadow-xl">
+    <section aria-label="Update available" role="status" className="pop-in fixed right-3 bottom-5 z-10 w-88 max-w-[calc(100vw-1.5rem)] sm:right-5 rounded-xl border border-line bg-surface p-4 shadow-xl">
       <div className="flex items-start gap-3">
         <Download aria-hidden className="mt-0.5 size-5 shrink-0 text-brand" strokeWidth={1.75} />
         <h2 className="flex-1 text-lg leading-tight font-semibold">Version {update.version} is ready</h2>
-        <button type="button" aria-label="Close update notice" onClick={() => setLater(update.version)} className="rounded p-0.5 text-soft hover:text-ink"><X aria-hidden className="size-4" /></button>
+        <button type="button" aria-label="Close update notice" onClick={() => setLater(update.version)} className="-m-1 rounded p-1 text-soft hover:text-ink"><X aria-hidden className="size-4" /></button>
       </div>
       {update.notes.length > 0 && <ul className="mt-2 list-disc space-y-1 pl-12 marker:text-soft">{update.notes.map((note, i) => <li key={i} className="break-words">{note}</li>)}</ul>}
       <p className="mt-2 pl-8 text-soft">The download opens in your browser. Run the file to update. Your settings and job history stay.</p>
@@ -107,7 +107,7 @@ function Tour({ releases, go, onEnd }: TourProps) {
   return (
     <dialog ref={dialog} aria-labelledby="tour-title" aria-describedby="tour-text" onClose={onEnd} className="tour fixed inset-0 m-0 size-full max-h-none max-w-none overflow-hidden bg-transparent text-ink">
       <div ref={light} aria-hidden className="tour-light absolute top-0 left-0 rounded-2xl" />
-      <div ref={card} className="tour-card absolute top-0 left-0 w-92 rounded-xl bg-surface p-5 shadow-xl">
+      <div ref={card} className="tour-card absolute top-0 left-0 w-92 max-w-[calc(100vw-1.75rem)] rounded-xl bg-surface p-5 shadow-xl">
         {/* The key makes the text come in again for every step. */}
         <div key={at} aria-live="polite" className="rise-in">
           {step ? (

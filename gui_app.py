@@ -16,7 +16,7 @@ from typing import Any, Callable
 import webview
 
 import config
-from core.browser import browser_name
+from core.browser import browser_name, is_profile_in_use
 from core.insights import build_insights, job_view
 from core.job_export import export_jobs_csv
 from core.notifier import _send_email, create_file_handler
@@ -87,6 +87,8 @@ class Api:
                 logger.warning("Could not save the version: %s", exc)
         self._updates = UpdateChecker()
         self._tracker = JobTracker()
+        if not is_profile_in_use() and self._tracker.recover_interrupted():
+            logger.warning("The last run was cut short. What it had done was kept.")
         self._runner = AutomationRunner(self._tracker)
         self._log = log_handler
         self._window: Any = None
@@ -294,6 +296,12 @@ def setup_logging() -> MemoryLogHandler:
     return memory
 
 
+def _fits_screen(width: int, height: int) -> bool:
+    """Return True if a window of this size leaves the taskbar visible on the main screen."""
+    screens = webview.screens
+    return not screens or (screens[0].width >= width and screens[0].height >= height + 48)
+
+
 def main() -> None:
     page = _resource_path("ui/dist/index.html")
     if not page.exists():
@@ -301,7 +309,15 @@ def main() -> None:
     api = Api(setup_logging())
     api._updates.start()
     api._window = webview.create_window(
-        APP_TITLE, url=page.as_uri(), js_api=api, width=1440, height=940, min_size=(1080, 680), background_color="#EDF1EF"
+        APP_TITLE,
+        url=page.as_uri(),
+        js_api=api,
+        width=1440,
+        height=940,
+        min_size=(480, 480),
+        maximized=not _fits_screen(1440, 940),
+        zoomable=True,  # Ctrl and + or - make everything larger or smaller
+        background_color="#EDF1EF",
     )
     webview.start(icon=str(_resource_path("assets/app_icon.ico")), debug=os.getenv("NAUKRI_UI_DEBUG") == "1")
 

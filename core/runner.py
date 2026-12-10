@@ -8,6 +8,7 @@ import random
 import threading
 from collections import Counter, deque
 from datetime import datetime
+from functools import partial
 from typing import Any
 
 import config
@@ -25,6 +26,7 @@ from core.job_scraper import JobListing, collect_jobs
 from core.notifier import build_skipped_external_sections, send_summary_notification
 from core.profile_refresher import refresh_profile
 from core.questionnaire import QuestionnaireSolver, build_candidate_context, extract_resume_text
+from core.stopping import STOP, RunStopped, check_stop
 from core.tracker import CAP_STATUSES, JobTracker
 
 logger = logging.getLogger(__name__)
@@ -44,7 +46,9 @@ class AutomationRunner:
         self.scanned = 0
         self.activity: deque[dict[str, Any]] = deque(maxlen=200)
         self._notes = 0
-        self.stop_event = threading.Event()
+        self.stop_event = STOP
+        self._page: Any = None
+        self._started = ""
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
 
@@ -62,7 +66,21 @@ class AutomationRunner:
         elif self.state == "running":
             self.state = "stopping"
             self.stop_event.set()
-            self.note("info", "Stopping after the current job")
+            self.note("info", "Stopping")
+            self._close_page()
+
+    def _close_page(self) -> None:
+        """End a page load the run is waiting for, unless an application was just sent and needs its answer."""
+        page = self._page
+        if page is None or self.tracker.is_applying():
+            return
+        try:
+            # Playwright belongs to the run's thread, so ask that thread's event loop to do it. This uses its
+            # internals: TestStop fails if an update changes them.
+            loop = page._loop
+            loop.call_soon_threadsafe(lambda: loop.create_task(page._impl_obj.close(run_before_unload=False, reason="Stop was pressed")))
+        except (AttributeError, RuntimeError) as exc:
+            logger.debug("The run will stop after the current page load: %s", exc)
 
     def open_login(self) -> None:
         """Open the login window and, once the user closes it, check that the login worked."""
@@ -104,12 +122,15 @@ class AutomationRunner:
         """Always return to idle, whatever goes wrong, and keep the reason for the user."""
         try:
             task()
+        except RunStopped:
+            pass
         except (SessionExpiredError, SiteBlockedError, ProfileInUseError) as exc:
             self._fail(str(exc))
         except Exception as exc:
             logger.exception("Background task failed: %s", exc)
             self._fail("Something went wrong. Open Automation to see the log.")
         finally:
+            self.stop_event.clear()
             self.state = "idle"
 
     def _fail(self, message: str) -> None:
@@ -133,7 +154,7 @@ class AutomationRunner:
         self.dry_run = dry_run
         self.counts = Counter()
         self.scanned = 0
-        started = datetime.now()
+        self._started = datetime.now().isoformat(timespec="seconds")
         status = "failed"
         self.note("info", f"Run started ({'dry run' if dry_run else 'live apply'})")
         logger.info("=== Run started (dry_run=%s) ===", dry_run)
@@ -144,22 +165,31 @@ class AutomationRunner:
         except SessionExpiredError:
             self.tracker.set_session(False)
             raise
+        except (Exception, RunStopped) as exc:
+            # Stopping closes the page, so whatever the run was waiting for fails.
+            if not self.stop_event.is_set():
+                raise
+            logger.debug("Stopped while waiting: %s", exc)
+            status = "stopped"
         finally:
-            run = {
-                "started_at": started.isoformat(timespec="seconds"),
-                "finished_at": datetime.now().isoformat(timespec="seconds"),
-                "dry_run": dry_run,
-                "status": status,
-                "scanned": self.scanned,
-                "counts": dict(self.counts),
-            }
-            self.tracker.add_run(run)
+            self._page = None
+            self.tracker.add_run({**self._progress(), "status": status})
         self.note(
             "success" if status == "completed" else "info",
             f"Run {status}: {self.counts['dry_run' if dry_run else 'applied']} {'ready to apply' if dry_run else 'applied'}, {self.scanned} scanned",
         )
         logger.info("=== Run %s: %s ===", status, dict(self.counts))
-        self._send_summary(processed)
+        # Sent in the background: a slow mail server must not keep the app busy after the run.
+        threading.Thread(target=self._send_summary, args=(processed, self.counts, self.scanned), daemon=True).start()
+
+    def _progress(self) -> dict[str, Any]:
+        return {
+            "started_at": self._started,
+            "finished_at": datetime.now().isoformat(timespec="seconds"),
+            "dry_run": self.dry_run,
+            "scanned": self.scanned,
+            "counts": dict(self.counts),
+        }
 
     def _search_and_apply(self, dry_run: bool, processed: list[tuple[JobListing, str]]) -> None:
         run_limit = config.DAILY_CAP if dry_run else self.tracker.remaining_daily_quota(config.DAILY_CAP)
@@ -172,6 +202,11 @@ class AutomationRunner:
         solver = QuestionnaireSolver()
 
         with open_browser(headless=config.HEADLESS) as (_context, page):
+            # Holding the browser profile proves no other run is active.
+            self.tracker.recover_interrupted()
+            self.tracker.begin_run(self._progress())
+            self._page = page
+            check_stop()
             self._verify(page)
 
             if config.ENABLE_PROFILE_REFRESH and not self.stop_event.is_set():
@@ -194,6 +229,7 @@ class AutomationRunner:
                 if self.tracker.already_processed(job.job_id):
                     continue
 
+                details = {"job_id": job.job_id, "title": job.title, "company": job.company, "url": job.url, "query": job.query}
                 outcome = safe_apply_to_job(
                     page,
                     job,
@@ -202,18 +238,11 @@ class AutomationRunner:
                     resume_text=resume_text,
                     match_filter_enabled=match_filter,
                     match_threshold=config.RESUME_MATCH_THRESHOLD,
+                    on_submit=partial(self.tracker.begin_application, **details),
                 )
                 self.counts[outcome.status] += 1
                 processed.append((job, outcome.status))
-                self.tracker.record_job(
-                    job_id=job.job_id,
-                    title=job.title,
-                    company=job.company,
-                    url=job.url,
-                    query=job.query,
-                    status=outcome.status,
-                    reason=outcome.reason,
-                )
+                self.tracker.record_job(**details, status=outcome.status, reason=outcome.reason, run=self._progress())
                 logger.info("%s: %s @ %s (%s)", status_label(outcome.status), job.title, job.company, outcome.reason)
                 kind = {"applied": "success", "dry_run": "success", "failed": "error", "blocked": "error"}.get(outcome.status, "skip")
                 self.note(kind, f"{status_label(outcome.status)}: {job.title}, {job.company}")
@@ -224,11 +253,12 @@ class AutomationRunner:
                 # Waits like human_delay, but pressing Stop ends it at once.
                 self.stop_event.wait(random.uniform(config.MIN_DELAY_SECONDS, config.MAX_DELAY_SECONDS))
 
-    def _send_summary(self, processed: list[tuple[JobListing, str]]) -> None:
+    @staticmethod
+    def _send_summary(processed: list[tuple[JobListing, str]], counts: Counter[str], scanned: int) -> None:
         if not (config.SMTP_USER and config.SMTP_PASSWORD and config.NOTIFY_EMAIL_TO):
             return
-        lines = [f"Date: {datetime.now():%Y-%m-%d %H:%M}", f"Jobs scanned: {self.scanned}"]
-        lines += [f"{status_label(status)}: {count}" for status, count in self.counts.most_common()]
+        lines = [f"Date: {datetime.now():%Y-%m-%d %H:%M}", f"Jobs scanned: {scanned}"]
+        lines += [f"{status_label(status)}: {count}" for status, count in counts.most_common()]
         body = "\n".join(lines)
         html_body = f"<p>{'<br>'.join(html.escape(line) for line in lines)}</p>"
         for status, heading in (("applied", "Applied"), ("unconfirmed", "Not confirmed, please check on Naukri")):
@@ -243,5 +273,5 @@ class AutomationRunner:
         external = [(job.title, job.company, job.url) for job, outcome in processed if outcome == "skipped_external"]
         plain_skipped, html_skipped = build_skipped_external_sections(external)
         send_summary_notification(
-            f"Naukri run summary: {self.counts['applied']} applied", body + plain_skipped, html_body=html_body + html_skipped
+            f"Naukri run summary: {counts['applied']} applied", body + plain_skipped, html_body=html_body + html_skipped
         )

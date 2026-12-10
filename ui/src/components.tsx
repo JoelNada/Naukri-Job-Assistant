@@ -45,9 +45,9 @@ export function Card({ icon: Icon, title, note, action, className = "", tour, ch
   const id = useId();
   return (
     <section aria-labelledby={id} data-tour={tour} className={`card flex min-w-0 flex-col p-4 ${className}`}>
-      <header className="mb-3 flex items-start gap-3">
+      <header className="mb-3 flex flex-wrap items-start gap-x-3 gap-y-2.5">
         {Icon && <Icon aria-hidden className="mt-0.5 size-5 shrink-0 text-brand" strokeWidth={1.75} />}
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 basis-36">
           <h2 id={id} className="text-lg leading-tight font-semibold">{title}</h2>
           {note && <p className="text-sm text-soft">{note}</p>}
         </div>
@@ -78,8 +78,8 @@ interface SwitchProps {
 export function Switch({ label, hint, checked, onChange, disabled, inverse }: SwitchProps) {
   const id = useId();
   const track = inverse
-    ? checked ? "bg-marigold" : "bg-white/25"
-    : checked ? "bg-brand" : "bg-soft/50";
+    ? checked ? "bg-marigold" : "bg-white/45"
+    : checked ? "bg-brand" : "bg-edge";
   return (
     <div className="flex items-center justify-between gap-3">
       <label htmlFor={id} className="min-w-0">
@@ -203,6 +203,7 @@ export function JobMenu({ job }: { job: Job }) {
         <EllipsisVertical aria-hidden className="size-5" />
       </button>
       <div ref={menu} id={id} popover="auto" onToggle={place} className="menu origin-top-right fixed m-0 w-52 rounded-lg border border-line bg-surface p-1.5 text-left text-ink shadow-lg">
+        {job.reason && <p className="mb-1.5 border-b border-line px-2.5 pt-1 pb-2 text-sm break-words text-soft">{job.reason}</p>}
         {job.hasLink && <button className={item} onClick={run(() => void act(() => api.openJob(job.id)))}>Open job page</button>}
         <button className={item} onClick={run(() => setScheduling(true))}>Schedule interview</button>
         <p className="mt-1.5 border-t border-line px-2.5 pt-2 pb-1 text-sm text-soft">Move to</p>
@@ -223,7 +224,7 @@ export function JobMenu({ job }: { job: Job }) {
 export function JobTable({ jobs, dateLabel = "Applied on" }: { jobs: Job[]; dateLabel?: string }) {
   const heads = ["Job title", "Company", "Match", "Status", dateLabel];
   return (
-    <div className="overflow-x-auto">
+    <div className="relative overflow-x-auto">
       <table className="w-full min-w-[640px] text-left">
         <thead>
           <tr className="bg-paper">
@@ -272,7 +273,7 @@ export function ActivityChart({ days, height = 160 }: { days: DayCount[]; height
   const line = days.map((d, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(d.count).toFixed(1)}`).join("");
   const labels = [0, 1, 2, 3, 4].map((n) => Math.round((n / 4) * (days.length - 1)));
   const total = days.reduce((sum, d) => sum + d.count, 0);
-  const point = hover === null ? null : days[hover];
+  const point = hover === null ? undefined : days[hover];
 
   return (
     <div ref={box} className="relative w-full">
@@ -280,7 +281,16 @@ export function ActivityChart({ days, height = 160 }: { days: DayCount[]; height
         width={width}
         height={height}
         role="img"
-        aria-label={`${plural(total, "application")} sent in the last ${days.length} days, at most ${peak} in one day`}
+        tabIndex={0}
+        aria-label={`${plural(total, "application")} sent in the last ${days.length} days, at most ${peak} in one day. Use the arrow keys to read each day.`}
+        onKeyDown={(event) => {
+          const move = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+          if (!move) return;
+          event.preventDefault();
+          setHover(Math.min(days.length - 1, Math.max(0, (hover ?? days.length - (move < 0 ? 0 : 1)) + move)));
+        }}
+        onBlur={() => setHover(null)}
+        className="rounded-md"
         onPointerMove={(event) => {
           const at = event.clientX - event.currentTarget.getBoundingClientRect().left;
           const i = Math.round(((at - pad.left) / (width - pad.left - pad.right)) * (days.length - 1));
@@ -301,11 +311,13 @@ export function ActivityChart({ days, height = 160 }: { days: DayCount[]; height
         <path d={line} fill="none" strokeWidth={2} strokeLinejoin="round" className="stroke-brand" />
         {point && <circle cx={x(hover!)} cy={y(point.count)} r={5} strokeWidth={2} className="fill-marigold stroke-ink" />}
       </svg>
-      {point && (
-        <div className="pointer-events-none absolute top-0 -translate-x-1/2 rounded-md bg-ink px-2.5 py-1 text-sm whitespace-nowrap text-white" style={{ left: Math.min(width - 70, Math.max(70, x(hover!))) }}>
-          <strong className="font-semibold">{plural(point.count, "application")}</strong>, {shortDate(point.date)}
-        </div>
-      )}
+      <div aria-live="polite">
+        {point && (
+          <div className="pointer-events-none absolute top-0 -translate-x-1/2 rounded-md bg-ink px-2.5 py-1 text-sm whitespace-nowrap text-white" style={{ left: Math.min(width - 70, Math.max(70, x(hover!))) }}>
+            <strong className="font-semibold">{plural(point.count, "application")}</strong>, {shortDate(point.date)}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -314,7 +326,7 @@ export function RangePicker({ value, onChange }: { value: "7" | "30" | "90"; onC
   return (
     <div role="group" aria-label="Period" className="flex rounded-md border border-line p-0.5">
       {(["7", "30", "90"] as const).map((days) => (
-        <button key={days} type="button" aria-label={`Last ${days} days`} aria-pressed={value === days} onClick={() => onChange(days)} className={`h-7 rounded px-2.5 text-sm font-medium ${value === days ? "bg-brand text-white" : "text-soft hover:text-ink"}`}>
+        <button key={days} type="button" aria-label={`${days}D, last ${days} days`} aria-pressed={value === days} onClick={() => onChange(days)} className={`h-7 rounded px-2.5 text-sm font-medium ${value === days ? "bg-brand text-white" : "text-soft hover:text-ink"}`}>
           {days}D
         </button>
       ))}

@@ -89,6 +89,41 @@ class TestApply(BrowserTestCase):
         result = self.apply(button("Apply") + "<aside><button>Applied</button></aside>")
         self.assertEqual(result.status, "unconfirmed")
 
+    def test_pages_that_do_not_confirm_are_never_applied(self) -> None:
+        late = "setTimeout(() => document.body.insertAdjacentHTML('beforeend', `{}`), 50)"
+        pages = {
+            "nothing happens": button("Apply"),
+            "error message": button("Apply", "this.innerText='Something went wrong, try again'"),
+            "button only turns grey": button("Apply", "this.disabled=true"),
+            "similar job, loaded late": button("Apply", late.format("<article><span>Applied</span></article>")),
+            "recommended job, loaded late": button("Apply", late.format("<div class=recommendedJobs><button>Applied</button></div>")),
+            "limit reached": button("Apply", "document.body.innerHTML='You have reached your daily apply limit'"),
+            "asks whether it was submitted": button("Apply", "document.body.innerHTML='Application submitted already?'"),
+            "server refused": button("Apply", f"fetch(`/myapply/saveApply?multiApplyResp={{\\x22{JOB_ID}\\x22:403}}`)"),
+            "another job succeeded": button("Apply", "fetch(`/myapply/saveApply?multiApplyResp={\\x2299\\x22:200}`)"),
+            "questions close without a result": button("Apply", OPEN_DRAWER) + drawer("Python?", "this.parentNode.remove()"),
+        }
+        with patch.object(applier, "human_delay", lambda *_a: self.page.wait_for_timeout(80)):
+            for name, body in pages.items():
+                with self.subTest(name):
+                    result = self.apply(body)
+                    self.assertEqual(result.status, "unconfirmed", result)
+                    self.page.unroute("**/*")
+
+    def test_nothing_is_clicked_if_it_cannot_be_written_down(self) -> None:
+        self.serve(button("Apply", "this.innerText='Applied'"))
+        failing = MagicMock(side_effect=OSError("disk full"))
+        self.assertEqual(safe_apply_to_job(self.page, JOB, MagicMock(), on_submit=failing).status, "failed")
+        self.assertIsNone(self.page.evaluate("window.clicks ?? null"))
+
+    def test_half_a_checkbox_answer_is_not_sent(self) -> None:
+        boxes = "<input type=checkbox id=p><label for=p>Python</label><input type=checkbox id=j><label for=j>Java</label>"
+        self.serve(button("Apply", OPEN_DRAWER) + drawer("Which do you know?").replace(RADIOS, boxes))
+        solver = MagicMock()
+        solver.solve.return_value = ResolutionResult("Python, Go", "llm", 90.0)
+        self.assertEqual(safe_apply_to_job(self.page, JOB, solver).status, "failed")
+        self.assertIsNone(self.page.evaluate("window.saves ?? null"))
+
     def test_error_after_click_is_unconfirmed(self) -> None:
         with patch.object(applier, "_extract_current_drawer_question", side_effect=RuntimeError("boom")):
             result = self.apply(button("Apply", OPEN_DRAWER) + drawer("Do you know Python?"))

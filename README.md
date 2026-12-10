@@ -36,6 +36,7 @@ A Windows desktop application for automating Naukri.com job search, profile refr
 │   ├── applier.py          # Direct Apply & questionnaire drawer automation
 │   ├── questionnaire.py    # Resume text extraction & Gemini AI Q&A solver
 │   ├── profile_refresher.py# Automated Naukri profile refresh
+│   ├── stopping.py         # Lets Stop interrupt a run in the middle of a job
 │   ├── tracker.py          # Local JSON job application history & daily cap tracking
 │   └── notifier.py         # SMTP email summary notifications
 ├── assets/                 # App icon (.png / .ico)
@@ -72,6 +73,10 @@ Tests use invented data and local mock pages. Google Chrome or Microsoft Edge mu
 ```powershell
 python -m unittest discover -t . -s tests
 ```
+
+GitHub also checks types, lint, test coverage, known vulnerabilities and leaked passwords on every pull request. To run those checks yourself, install `requirements-dev.txt` and see `.github/workflows/ci.yml`.
+
+Package versions are locked. To change one, edit `requirements.in` or `requirements-dev.in`, then run the command at the top of the matching `.txt` file.
 
 ## Building the Windows Installer
 

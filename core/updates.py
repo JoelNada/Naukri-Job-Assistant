@@ -21,7 +21,7 @@ INSTALLER_NAME = "NaukriJobAssistant_Setup.exe"
 CHECK_EVERY_SECONDS = 6 * 60 * 60
 
 # Releases before this one did not record which version the user had.
-FIRST_VERSION = "1.0.0"
+FIRST_VERSION = (1, 0, 0)
 APP_VERSION = (Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent)) / "VERSION").read_text(encoding="utf-8").strip()
 
 
@@ -31,12 +31,19 @@ def parse_version(text: Any) -> tuple[int, int, int] | None:
     return (int(found[1]), int(found[2]), int(found[3])) if found else None
 
 
+def _current() -> tuple[int, int, int]:
+    version = parse_version(APP_VERSION)
+    if version is None:
+        raise ValueError(f"The VERSION file must look like 2.1.0, not {APP_VERSION!r}")
+    return version
+
+
 def upgraded_from(seen: Any, has_earlier_data: bool) -> str | None:
     """Return the version the user had before this one, or None for a new user or no change."""
     if not seen and not has_earlier_data:
         return None
-    previous = parse_version(seen) or parse_version(FIRST_VERSION)
-    return ".".join(map(str, previous)) if previous < parse_version(APP_VERSION) else None
+    previous = parse_version(seen) or FIRST_VERSION
+    return ".".join(map(str, previous)) if previous < _current() else None
 
 
 def _plain_notes(body: Any) -> list[str]:
@@ -67,7 +74,7 @@ class UpdateChecker:
             logger.info("Update check failed: %s", exc)
             raise RuntimeError("Could not check for updates. Check your internet connection and try again.") from exc
 
-        if version is None or version <= parse_version(APP_VERSION):
+        if version is None or version <= _current():
             self.available = None
             return None
         self.available = {

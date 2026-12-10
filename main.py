@@ -9,6 +9,7 @@ import random
 import sys
 import time
 from collections import Counter
+from functools import partial
 
 import config
 from core.applier import BLOCKED_RUN_MESSAGE, BLOCKED_STREAK_LIMIT, safe_apply_to_job
@@ -82,6 +83,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         with open_browser(headless=headless) as (_context, page):
+            tracker.recover_interrupted()
             if not verify_session(page):
                 raise SessionExpiredError("Session expired — re-run `python save_session.py` to log in again.")
 
@@ -107,6 +109,7 @@ def main(argv: list[str] | None = None) -> int:
                 if applied_or_tested >= run_limit:
                     break
 
+                details = {"job_id": job.job_id, "title": job.title, "company": job.company, "url": job.url, "query": job.query}
                 outcome = safe_apply_to_job(
                     page,
                     job,
@@ -115,17 +118,10 @@ def main(argv: list[str] | None = None) -> int:
                     resume_text=resume_text,
                     match_filter_enabled=config.RESUME_MATCH_FILTER_ENABLED,
                     match_threshold=config.RESUME_MATCH_THRESHOLD,
+                    on_submit=partial(tracker.begin_application, **details),
                 )
                 counts[outcome.status] += 1
-                tracker.record_job(
-                    job_id=job.job_id,
-                    title=job.title,
-                    company=job.company,
-                    url=job.url,
-                    query=job.query,
-                    status=outcome.status,
-                    reason=outcome.reason,
-                )
+                tracker.record_job(**details, status=outcome.status, reason=outcome.reason)
 
                 blocked_streak = blocked_streak + 1 if outcome.status == "blocked" else 0
                 if blocked_streak >= BLOCKED_STREAK_LIMIT:

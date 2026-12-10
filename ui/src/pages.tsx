@@ -15,7 +15,7 @@ export function PageHead({ title, note, children }: { title: string; note: strin
         <h1 className="text-3xl leading-tight font-semibold">{title}</h1>
         <p className="text-soft">{note}</p>
       </div>
-      {children && <div className="flex flex-wrap items-center gap-2.5">{children}</div>}
+      {children && <div className="flex max-w-full flex-wrap items-center gap-2.5">{children}</div>}
     </div>
   );
 }
@@ -39,16 +39,19 @@ export function Applications() {
   const { data, filter, act } = useStore();
   const [search, setSearch] = useState(filter.search);
   const [stage, setStage] = useState<string>(filter.stage);
+  const [day, setDay] = useState("");
   const [adding, setAdding] = useState(false);
   useEffect(() => {
     setSearch(filter.search);
     setStage(filter.stage);
+    setDay("");
   }, [filter]);
 
   // Jobs the user never applied to can be listed too, so every result can be found and exported.
   const outcomes = useMemo(() => [...new Map(data.jobs.filter((j) => !j.stage).map((j) => [j.status, j.statusLabel]))], [data.jobs]);
   const jobs = data.jobs.filter((job) => {
     if (!matches(job, search)) return false;
+    if (day && (job.appliedOn ?? job.seenOn).slice(0, 10) !== day) return false;
     if (stage === "everything") return true;
     if (stage === "all") return (job.stage && job.stage !== "saved") || (!job.stage && job.status === "unconfirmed");
     if (stage.startsWith("status:")) return !job.stage && job.status === stage.slice(7);
@@ -65,8 +68,11 @@ export function Applications() {
       <Card
         icon={ListFilter}
         title={plural(jobs.length, "job")}
+        note={day ? `On ${longDate(day)}` : undefined}
         action={
-          <div className="flex gap-2.5">
+          <div className="flex max-w-full flex-wrap items-center gap-2.5">
+            {day && <button type="button" className="link" onClick={() => setDay("")}>All days</button>}
+            <input aria-label="Day applied" title="Show one day" type="date" max={new Date().toLocaleDateString("en-CA")} value={day} onChange={(e) => setDay(e.target.value)} className="field w-40" />
             <input aria-label="Search by title or company" type="search" placeholder="Search title or company" value={search} onChange={(e) => setSearch(e.target.value)} className="field w-60" />
             <select aria-label="Stage or result" value={stage} onChange={(e) => setStage(e.target.value)} className="field w-52">
               <option value="all">All applications</option>
@@ -78,8 +84,8 @@ export function Applications() {
         }
       >
         {jobs.length
-          ? <PagedJobs key={`${search}|${stage}`} jobs={jobs} />
-          : <Empty>No jobs match. Change the search or the stage, or add an application you sent yourself.</Empty>}
+          ? <PagedJobs key={`${search}|${stage}|${day}`} jobs={jobs} />
+          : <Empty>No jobs match. Change the day, search or stage, or add an application you sent yourself.</Empty>}
       </Card>
       {adding && <AddApplication onClose={() => setAdding(false)} />}
     </>
@@ -117,8 +123,8 @@ function ExternalJobs({ jobs, act }: { jobs: Job[]; act: ReturnType<typeof useSt
     <>
       <ul>
         {jobs.slice(0, shown).map((job) => (
-          <li key={job.id} className="flex items-center gap-2.5 border-b border-line py-2 last:border-0">
-            <div className="min-w-0 flex-1">
+          <li key={job.id} className="flex flex-wrap items-center gap-2.5 border-b border-line py-2 last:border-0">
+            <div className="min-w-0 flex-1 basis-44">
               <p className="truncate font-medium">{job.title}</p>
               <p className="truncate text-sm text-soft">{job.company}, found {longDate(job.seenOn)}</p>
             </div>
@@ -159,7 +165,7 @@ export function Automation() {
         <div><AutomationControl /></div>
         <Card icon={History} title="Run history" className="max-h-[30rem]" tour="history">
           {data.runs.length ? (
-            <div tabIndex={0} aria-label="Run history" className="min-h-0 overflow-auto">
+            <div role="region" tabIndex={0} aria-label="Past runs" className="relative min-h-0 overflow-auto overscroll-contain">
               <table className="w-full text-left">
                 <thead className="sticky top-0 bg-paper text-soft">
                   <tr>{["Started", "Took", "Result", "Scanned", "Applied", "Skipped", "Failed"].map((h) => <th key={h} scope="col" className="px-3 py-2 font-medium">{h}</th>)}</tr>
@@ -193,6 +199,7 @@ export function Automation() {
         >
           <pre
             ref={box}
+            role="region"
             tabIndex={0}
             aria-label="Log"
             onScroll={(e) => {

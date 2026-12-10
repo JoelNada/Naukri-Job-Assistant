@@ -8,6 +8,8 @@ import re
 from typing import TYPE_CHECKING
 
 import config
+from core.questionnaire import create_genai_client
+from core.stopping import interruptible
 
 if TYPE_CHECKING:
     from playwright.sync_api import Page
@@ -118,9 +120,7 @@ def score_resume_job_match(
     api_key = (gemini_api_key or config.GEMINI_API_KEY or "").strip()
     if api_key:
         try:
-            from google import genai  # type: ignore
-
-            client = genai.Client(api_key=api_key)
+            client = create_genai_client(api_key)
             prompt = (
                 "You are an ATS resume-to-job matcher. Compare the candidate resume against the job.\n"
                 "Return ONLY valid JSON with two keys: "
@@ -130,9 +130,8 @@ def score_resume_job_match(
                 f"Job Description:\n{job_description[:3500]}\n\n"
                 f"Candidate Resume:\n{resume_text[:4500]}"
             )
-            response = client.models.generate_content(
-                model=config.GEMINI_MODEL or "gemini-3.8-flash",
-                contents=prompt,
+            response = interruptible(
+                lambda: client.models.generate_content(model=config.GEMINI_MODEL or "gemini-3.8-flash", contents=prompt)
             )
             raw = (response.text or "").strip()
             match = re.search(r"\{.*\}", raw, re.DOTALL)

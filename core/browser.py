@@ -11,7 +11,6 @@ import os
 import platform
 import random
 import subprocess
-import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
@@ -19,6 +18,7 @@ from typing import Iterator
 from playwright.sync_api import BrowserContext, Page, sync_playwright
 
 import config
+from core.stopping import pause
 
 logger = logging.getLogger(__name__)
 
@@ -42,12 +42,12 @@ PROFILE_IN_USE_MESSAGE = (
 
 
 def human_delay(min_seconds: float | None = None, max_seconds: float | None = None) -> None:
-    """Sleep for a randomized interval to keep the request rate low."""
+    """Sleep for a randomized interval to keep the request rate low. Stop ends it at once."""
     low = config.ACTION_MIN_DELAY if min_seconds is None else min_seconds
     high = config.ACTION_MAX_DELAY if max_seconds is None else max_seconds
     if high < low:
         high = low
-    time.sleep(random.uniform(low, high))
+    pause(random.uniform(low, high))
 
 
 def find_local_browser_executable() -> str | None:

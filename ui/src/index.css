@@ -10,6 +10,7 @@
   --color-paper: #edf1ef;
   --color-surface: #ffffff;
   --color-line: #d5ddd9;
+  --color-edge: #7c8d86; /* outlines of things to type in or switch: 3:1 against white */
   --color-ink: #16302a;
   --color-soft: #52665f;
   --color-brand: #0d5c4a;
@@ -46,6 +47,23 @@
     @apply bg-paper font-sans text-[15px] leading-snug text-ink antialiased;
     font-variant-numeric: tabular-nums;
   }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #a9b7b1 transparent;
+  }
+  /* Lets wide tables scroll inside their card instead of widening the page. */
+  .grid > * {
+    min-width: 0;
+  }
+  select {
+    appearance: none;
+    padding-right: 2rem !important;
+    /* Two small strokes that meet: an arrow in the text colour. */
+    background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(-45deg, transparent 50%, currentColor 50%);
+    background-position: right 1.05rem center, right 0.75rem center;
+    background-size: 0.3rem 0.3rem;
+    background-repeat: no-repeat;
+  }
   button,
   select,
   summary {
@@ -57,6 +75,17 @@
   :focus-visible {
     outline: 2px solid var(--color-sky);
     outline-offset: 2px;
+  }
+  /* Keyboard focus on the calendar button inside a date field. */
+  input[type="date"]:focus-within {
+    outline: 2px solid var(--color-sky);
+    outline-offset: 2px;
+  }
+  .on-dark :focus-visible {
+    outline-color: #fff;
+  }
+  .on-dark dialog :focus-visible {
+    outline-color: var(--color-sky);
   }
   h1,
   h2,
@@ -76,7 +105,7 @@
     @apply border-brand bg-brand text-white hover:border-brand-deep hover:bg-brand-deep;
   }
   .field {
-    @apply h-9 w-full rounded-md border border-line bg-surface px-3 text-ink placeholder:text-soft/70 hover:border-soft;
+    @apply h-9 w-full max-w-full rounded-md border border-edge bg-surface px-3 text-ink placeholder:text-soft hover:border-ink;
   }
   textarea.field {
     @apply h-auto py-2;
@@ -85,14 +114,14 @@
     @apply border-brick;
   }
   .link {
-    @apply font-medium text-brand underline decoration-brand/35 underline-offset-4 hover:decoration-brand;
+    @apply min-h-6 font-medium text-brand underline decoration-brand/35 underline-offset-4 hover:decoration-brand;
   }
 }
 
 @layer components {
   /* Slides behind the current item of a menu. See useHighlight. */
   .highlight {
-    @apply pointer-events-none absolute top-0 left-0;
+    @apply pointer-events-none absolute top-0 left-0 forced-colors:border-2;
     transition:
       translate 400ms var(--ease-spring),
       width 400ms var(--ease-spring);

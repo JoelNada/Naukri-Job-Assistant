@@ -268,6 +268,29 @@ class TestJobTracker(unittest.TestCase):
             self._record(job_id, status, reason)
             self.assertEqual(JobTracker(self.path).already_processed(job_id), done, status)
 
+    def test_a_crash_during_recovery_loses_nothing(self) -> None:
+        details = {"job_id": "1", "title": "Dev", "company": "Acme", "url": "u", "query": "q"}
+        for saves in (1, 2):
+            with self.subTest(saves=saves), tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "history.json"
+                tracker = JobTracker(path)
+                tracker.begin_run({"started_at": "2026-01-02T10:00:00", "counts": {}})
+                tracker.begin_application(**details)
+                save = JobTracker.save
+
+                def crash(self, last=saves, save=save, calls=[]) -> None:  # noqa: B006
+                    calls.append(1)
+                    if len(calls) == last:
+                        raise KeyboardInterrupt
+                    save(self)
+
+                with patch.object(JobTracker, "save", crash), self.assertRaises(KeyboardInterrupt):
+                    JobTracker(path).recover_interrupted()
+                JobTracker(path).recover_interrupted()
+                after = JobTracker(path)
+                self.assertEqual(after.get_job("1")["status"], "unconfirmed")
+                self.assertEqual([run["status"] for run in after.get_runs()], ["failed"])
+
     def test_daily_run_guard(self) -> None:
         tracker = JobTracker(self.path)
         self.assertFalse(tracker.has_completed_run_today())

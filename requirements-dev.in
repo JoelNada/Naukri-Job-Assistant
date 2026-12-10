@@ -1,0 +1,8 @@
+-r requirements.in
+coverage
+detect-secrets
+mypy
+pip-audit
+pyinstaller
+ruff
+types-requests

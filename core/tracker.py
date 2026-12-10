@@ -72,7 +72,7 @@ class JobTracker:
 
     @staticmethod
     def _empty() -> dict:
-        return {"runs": {}, "jobs": {}, "history": [], "session": {}}
+        return {"runs": {}, "jobs": {}, "history": [], "session": {}, "open": {}}
 
     def _file_signature(self) -> tuple[int, int] | None:
         try:
@@ -107,6 +107,8 @@ class JobTracker:
         tmp_path = self.path.with_suffix(".tmp")
         with tmp_path.open("w", encoding="utf-8") as fh:
             json.dump(self.data, fh, indent=2, ensure_ascii=False)
+            fh.flush()
+            os.fsync(fh.fileno())  # or a power cut could leave an empty file behind
         retry_if_busy(lambda: os.replace(tmp_path, self.path))
         self._signature = self._file_signature()
         self.revision += 1
@@ -227,13 +229,19 @@ class JobTracker:
         query: str,
         status: str,
         reason: str = "",
+        run: dict | None = None,
     ) -> None:
+        """Save a job's outcome and, if given, the progress of the run it belongs to."""
+        if self.data["open"].get("job", {}).get("job_id") == str(job_id):
+            del self.data["open"]["job"]
+        if run:
+            self.data["open"]["run"] = run
         previous = self.data["jobs"].get(str(job_id), {})
         if previous.get("status") == "unconfirmed" and status not in CAP_STATUSES:
             # The earlier click may have gone through, so a retry must not give its quota back.
             if status == "already_applied_on_site":
                 previous.update(status="applied", reason="Confirmed on Naukri after an earlier attempt")
-                self.save()
+            self.save()
             return
         kept = {key: previous[key] for key in USER_FIELDS if key in previous}
         if kept.get("stage") == "saved" and status in APPLIED_STATUSES:
@@ -314,8 +322,52 @@ class JobTracker:
         del self.data["jobs"][str(job_id)]
         self.save()
 
+    # What is in progress is written down first, so a crash or power cut loses nothing.
+    @_synced
+    def begin_application(self, *, job_id: str, title: str, company: str, url: str, query: str) -> None:
+        """Note that Apply is about to be clicked. `record_job` replaces the note with the outcome."""
+        self.data["open"]["job"] = {
+            "job_id": str(job_id),
+            "title": title,
+            "company": company,
+            "url": url,
+            "query": query,
+            "timestamp": datetime.now().isoformat(timespec="seconds"),
+        }
+        self.save()
+
+    @_synced
+    def is_applying(self) -> bool:
+        return "job" in self.data["open"]
+
+    @_synced
+    def begin_run(self, run: dict) -> None:
+        self.data["open"]["run"] = run
+        self.save()
+
+    @_synced
+    def recover_interrupted(self) -> bool:
+        """Keep what a run was doing when the app was closed or crashed. Only call while no run is active."""
+        job, run = self.data["open"].get("job"), self.data["open"].get("run")
+        if job:
+            self.record_job(
+                **{key: job[key] for key in ("job_id", "title", "company", "url", "query")},
+                status="unconfirmed",
+                reason="The app closed before Naukri confirmed it",
+            )
+            # It belongs to the day it was clicked, which is what the daily limit counts.
+            self.data["jobs"][job["job_id"]]["timestamp"] = job["timestamp"]
+        if run:
+            del self.data["open"]["run"]
+            self.data["history"] = [*self.data["history"], {**run, "status": "failed"}][-MAX_RUN_HISTORY:]
+        if job or run:
+            self.save()
+        return bool(job or run)
+
     @_synced
     def add_run(self, run: dict) -> None:
+        if self.data["open"].get("run", {}).get("started_at") == run["started_at"]:
+            del self.data["open"]["run"]
         self.data["history"] = [*self.data["history"], run][-MAX_RUN_HISTORY:]
         self.save()
 

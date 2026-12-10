@@ -241,7 +241,10 @@ def _write_user_config_file(cfg: dict[str, Any]) -> None:
     """Atomically write settings to disk, never including secrets."""
     public = {k: v for k, v in cfg.items() if k not in SECRET_KEYS}
     tmp_path = USER_CONFIG_FILE.with_suffix(".tmp")
-    tmp_path.write_text(json.dumps(public, indent=2, ensure_ascii=False), encoding="utf-8")
+    with tmp_path.open("w", encoding="utf-8") as fh:
+        json.dump(public, fh, indent=2, ensure_ascii=False)
+        fh.flush()
+        os.fsync(fh.fileno())
     retry_if_busy(lambda: os.replace(tmp_path, USER_CONFIG_FILE))
 
 

@@ -55,18 +55,19 @@ function Shell() {
   }, [page]);
   return (
     <div className="flex h-full">
+      <a href="#page" onClick={(event) => { event.preventDefault(); main.current!.focus(); }} className="btn btn-primary fixed top-3 left-3 z-20 not-focus:sr-only">Skip to page</a>
       <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar />
-        <main ref={main} className="min-h-0 flex-1 overflow-y-auto px-6 py-5 [view-transition-name:page]">
+        <main ref={main} id="page" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto px-3 py-5 outline-none [scrollbar-gutter:stable] sm:px-6 [view-transition-name:page]">
           <div className="@container mx-auto max-w-[1560px]"><PageBoundary key={page}><Page /></PageBoundary></div>
         </main>
       </div>
-      <div aria-live="polite" className="fixed bottom-5 left-1/2 z-10 -translate-x-1/2">
+      <div aria-live="polite" className="on-dark fixed bottom-5 left-1/2 z-10 w-max max-w-[calc(100vw-1.5rem)] -translate-x-1/2">
         {toast && (
           <div key={toast.text} role={toast.error ? "alert" : undefined} className={`pop-in flex max-w-xl items-center gap-3 rounded-md px-4 py-2.5 text-white shadow-lg ${toast.error ? "bg-brick" : "bg-ink"}`}>
             <span>{toast.text}</span>
-            <button type="button" aria-label="Dismiss" onClick={dismissToast}><X aria-hidden className="size-4" /></button>
+            <button type="button" aria-label="Dismiss" onClick={dismissToast} className="on-dark -m-1 rounded p-1"><X aria-hidden className="size-4" /></button>
           </div>
         )}
       </div>
@@ -114,7 +115,7 @@ function Sidebar() {
   );
   const ToggleIcon = open ? PanelLeftClose : PanelLeftOpen;
   return (
-    <aside className={`flex shrink-0 flex-col gap-1.5 overflow-x-hidden overflow-y-auto border-r border-line bg-surface p-3 transition-[width] duration-250 ease-natural ${open ? "w-56" : "w-[4.25rem]"}`}>
+    <aside className={`flex shrink-0 flex-col gap-1.5 overflow-x-hidden overflow-y-auto border-r border-line bg-surface p-1.5 transition-[width] duration-250 ease-natural sm:p-3 ${open ? "w-14 sm:w-56" : "w-14 sm:w-[4.25rem]"}`}>
       <button type="button" aria-label="Naukri Job Assistant, go to dashboard" title="Go to dashboard" onClick={() => go("dashboard")} className="press mb-3 size-11 shrink-0 rounded-[10px]">
         <Logo />
       </button>
@@ -130,7 +131,7 @@ function Sidebar() {
         aria-label={open ? "Collapse sidebar" : "Expand sidebar"}
         title={open ? undefined : "Expand sidebar"}
         onClick={toggle}
-        className={`${row} mt-auto text-soft hover:bg-paper hover:text-ink`}
+        className={`${row} mt-auto text-soft hover:bg-paper hover:text-ink max-sm:hidden`}
       >
         <ToggleIcon aria-hidden className="size-5 shrink-0" strokeWidth={1.75} /><span className={fade}>Collapse</span>
       </button>
@@ -155,8 +156,8 @@ function TopBar() {
   const name = settings.candidate_profile.full_name?.trim();
   return (
     <header className="@container shrink-0 border-b border-line bg-surface">
-      <div className="flex h-[4.25rem] items-center gap-4 px-6">
-      <div className="shrink-0">
+      <div className="flex h-[4.25rem] items-center gap-2 px-3 sm:gap-4 sm:px-6">
+      <div className="hidden shrink-0 @xl:block">
         <p className="text-lg leading-tight font-semibold">Naukri Job Assistant</p>
         <p className="text-sm leading-tight text-soft">Job search & application CRM</p>
       </div>
@@ -182,15 +183,15 @@ function TopBar() {
           // The search covers every job found, not only applications.
           showApplications({ search: search.current!.value, stage: "everything" });
         }}
-        className="relative ml-auto w-60 shrink-0"
+        className="relative ml-auto max-w-60 min-w-0 flex-1 @[1090px]:shrink-0 @[1090px]:basis-60 @[1090px]:grow-0"
       >
         <Search aria-hidden className="absolute top-2.5 left-2.5 size-4 text-soft" />
-        <input ref={search} type="text" aria-label="Search jobs and companies" aria-keyshortcuts="Control+K" placeholder="Search jobs, companies" className="field pr-14 pl-8" />
-        <kbd aria-hidden className="pointer-events-none absolute top-2 right-2 rounded border border-line px-1 font-sans text-xs leading-4 text-soft">Ctrl K</kbd>
+        <input ref={search} type="text" aria-label="Search jobs and companies" aria-keyshortcuts="Control+K" placeholder="Search jobs, companies" className="field pl-8 @md:pr-14" />
+        <kbd aria-hidden className="pointer-events-none absolute top-2 right-2 hidden rounded @md:block border border-line px-1 font-sans text-xs leading-4 text-soft">Ctrl K</kbd>
       </form>
       <Notices />
       <button type="button" aria-label="Your profile" title={name || "Your profile"} onClick={() => go("settings")} className="grid size-9 shrink-0 place-items-center rounded-full bg-ink font-semibold text-white">
-        {(name || "?")[0].toUpperCase()}
+        <span aria-hidden>{(name || "?")[0].toUpperCase()}</span>
       </button>
       </div>
     </header>
@@ -207,7 +208,7 @@ function Notices() {
         <Bell aria-hidden className="size-5" strokeWidth={1.75} />
         {count > 0 && <span aria-hidden className="absolute top-1 right-1 size-2.5 rounded-full border-2 border-surface bg-brick" />}
       </button>
-      <div ref={panel} id="notices" popover="auto" className="menu origin-top-right fixed inset-auto top-16 right-5 m-0 w-80 rounded-lg border border-line bg-surface p-2 text-ink shadow-lg">
+      <div ref={panel} id="notices" popover="auto" className="menu origin-top-right fixed inset-auto top-16 right-3 m-0 w-80 max-w-[calc(100vw-1.5rem)] sm:right-5 rounded-lg border border-line bg-surface p-2 text-ink shadow-lg">
         <p className="px-2 pt-1 pb-2 text-base font-semibold">Needs your attention</p>
         {status.update && (
           <button type="button" onClick={() => { panel.current!.hidePopover(); void act(api.openUpdate); }} className="block w-full rounded p-2 text-left hover:bg-paper">Version {status.update.version} is available. Download it.</button>

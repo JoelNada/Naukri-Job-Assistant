@@ -6,6 +6,7 @@ import logging
 import json
 import re
 from dataclasses import dataclass
+from typing import Callable
 from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import Locator, Page
@@ -20,6 +21,7 @@ from core.browser import (
 )
 from core.job_scraper import JobListing, is_external_apply_label
 from core.questionnaire import QuestionItem, QuestionnaireSolver
+from core.stopping import RunStopped, check_stop
 from core.resume_matcher import extract_job_description_from_page, score_resume_job_match
 
 logger = logging.getLogger(__name__)
@@ -105,13 +107,17 @@ def _is_save_apply_success(url: str, job_id: str) -> bool:
         return False
 
 
+# Places that list other jobs, whose "Applied" labels say nothing about this one.
+_OTHER_JOBS = "aside *, article *, li *, [data-job-id] *, [class*='similar' i] *, [class*='recommend' i] *, .chatbot_Drawer *"
+
+
 def _confirmation_signals(page: Page) -> set[str]:
     """Return which on-page signs of a submitted application are currently visible."""
     candidates = {
         "message": page.get_by_text(_SUCCESS_TEXT),
-        "button": page.locator("button:not(.chatbot_Drawer *)").filter(has_text=_APPLIED_LABEL),
-        "label": page.locator("span:not(.chatbot_Drawer *)").filter(has_text=_APPLIED_LABEL),
-        "marker": page.locator("#already-applied, .already-applied, span.applied-date, .apply-success"),
+        "button": page.locator(f"button:not({_OTHER_JOBS})").filter(has_text=_APPLIED_LABEL),
+        "label": page.locator(f"span:not({_OTHER_JOBS})").filter(has_text=_APPLIED_LABEL),
+        "marker": page.locator(f":is(#already-applied, .already-applied, span.applied-date, .apply-success):not({_OTHER_JOBS})"),
     }
     found: set[str] = set()
     for name, locator in candidates.items():
@@ -279,11 +285,8 @@ def _fill_drawer_answer(drawer: Locator, question: QuestionItem, target: Locator
             parts = [p.strip() for p in answer.replace(";", ",").split(",") if p.strip()]
             if not parts:
                 return False
-            any_selected = False
-            for part in parts:
-                if _select_single_choice(drawer, "checkbox", part):
-                    any_selected = True
-            return any_selected
+            # Every part must be ticked: half of an answer is a different answer.
+            return all([_select_single_choice(drawer, "checkbox", part) for part in parts])
 
         if question.input_type == "select":
             target.select_option(label=answer)
@@ -378,8 +381,12 @@ def apply_to_job(
     resume_text: str = "",
     match_filter_enabled: bool = False,
     match_threshold: int = 65,
+    on_submit: Callable[[], None] = lambda: None,
 ) -> ApplyOutcome:
-    """Open a job listing, skip external applications, and submit internal Naukri applies."""
+    """Open a job listing, skip external applications, and submit internal Naukri applies.
+
+    `on_submit` runs just before the click that can send an application. If it fails, nothing is clicked.
+    """
     logger.info("Opening job %s: %s @ %s", job.job_id, job.title, job.company)
 
     # Listen for Naukri's application submission response (/myapply/saveApply)
@@ -482,6 +489,8 @@ def apply_to_job(
             return settle_and_return("dry_run", f"Direct Apply verified ({btn_text})")
 
         signals_before = _confirmation_signals(page)
+        check_stop()
+        on_submit()
         clicked_apply = True
         _safe_click(btn)
         human_delay(2.0, 3.5)
@@ -569,12 +578,19 @@ def apply_to_job(
 
         _close_drawer_safely(page, drawer)
         return settle_and_return("unconfirmed", "Answered the questionnaire but saw no confirmation")
-    except Exception as exc:
-        if clicked_apply:
-            logger.warning("Error after clicking Apply on job %s: %s", job.job_id, exc)
-            return settle_and_return("unconfirmed", f"Error after clicking Apply: {str(exc)[:150]}")
-        page.remove_listener("response", _on_response)
-        raise
+    except (Exception, RunStopped) as exc:
+        if not clicked_apply:
+            page.remove_listener("response", _on_response)
+            raise
+        if isinstance(exc, RunStopped):
+            # The click cannot be taken back, so give Naukri a moment to say whether it counted.
+            for _ in range(5):
+                if is_confirmed_applied():
+                    return settle_and_return("applied", "Applied just before you pressed Stop")
+                page.wait_for_timeout(250)
+            return settle_and_return("unconfirmed", "Stopped before Naukri confirmed it")
+        logger.warning("Error after clicking Apply on job %s: %s", job.job_id, exc)
+        return settle_and_return("unconfirmed", f"Error after clicking Apply: {str(exc)[:150]}")
 
 
 def safe_apply_to_job(
@@ -586,6 +602,7 @@ def safe_apply_to_job(
     resume_text: str = "",
     match_filter_enabled: bool = False,
     match_threshold: int = 65,
+    on_submit: Callable[[], None] = lambda: None,
 ) -> ApplyOutcome:
     """Turn per-job errors into a failed outcome; problems that affect the whole run propagate."""
     try:
@@ -597,9 +614,11 @@ def safe_apply_to_job(
             resume_text=resume_text,
             match_filter_enabled=match_filter_enabled,
             match_threshold=match_threshold,
+            on_submit=on_submit,
         )
     except (SessionExpiredError, SiteBlockedError):
         raise
     except Exception as exc:
+        check_stop()  # Stop closes the page, which looks like a page error
         logger.warning("Unhandled exception on job %s (%s @ %s): %s", job.job_id, job.title, job.company, exc)
         return ApplyOutcome(status="failed", reason=str(exc)[:200])

@@ -24,7 +24,7 @@ export function Dashboard() {
         </p>
       </div>
 
-      <div className="mb-4 grid grid-cols-2 gap-4 @4xl:grid-cols-4">
+      <div className="mb-4 grid gap-4 @lg:grid-cols-2 @4xl:grid-cols-4">
         <KpiCard icon={Send} label="Applications" kpi={data.insights.kpis.applications} percent tone="bg-brand-tint text-brand" />
         <KpiCard icon={CalendarCheck} label="Interviews" kpi={data.insights.kpis.interviews} stage="interview" tone="bg-sky-tint text-sky" />
         <KpiCard icon={Trophy} label="Offers" kpi={data.insights.kpis.offers} stage="offer" tone="bg-marigold-tint text-marigold-ink" />
@@ -32,8 +32,8 @@ export function Dashboard() {
       </div>
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
-        <div className="grid min-w-0 gap-4">
-          <div className="grid gap-4 xl:grid-cols-[1.08fr_1fr]">
+        <div className="@container grid min-w-0 gap-4">
+          <div className="grid gap-4 @4xl:grid-cols-[1.08fr_1fr]">
             <ActivityCard />
             <Pipeline />
           </div>
@@ -103,11 +103,11 @@ function Pipeline() {
   const { data, showApplications } = useStore();
   return (
     <Card icon={Layers} title="Application pipeline" note="Track your applications across stages" tour="pipeline">
-      <div className="flex flex-1 items-stretch gap-0.5">
+      <div className="flex flex-1 flex-wrap items-stretch gap-y-2 max-sm:gap-x-2">
         {PIPELINE.map(([stage, Icon], i) => (
           <Fragment key={stage}>
-            {i > 0 && <ChevronRight aria-hidden className="size-4 shrink-0 self-center text-soft" />}
-            <button type="button" onClick={() => showApplications({ stage })} className={`press flex min-w-0 flex-1 flex-col items-center justify-center gap-1.5 rounded-lg px-0.5 py-3 hover:outline hover:outline-current ${STAGES[stage].tone}`}>
+            {i > 0 && <ChevronRight aria-hidden className="size-3.5 shrink-0 self-center text-soft max-sm:hidden" />}
+            <button type="button" onClick={() => showApplications({ stage })} className={`press flex min-w-14 flex-1 flex-col items-center justify-center gap-1.5 rounded-lg px-0.5 py-3 hover:outline hover:outline-current ${STAGES[stage].tone}`}>
               <Icon aria-hidden className="size-6" strokeWidth={1.6} />
               <span className="flex min-h-9 items-center text-center text-sm leading-tight font-medium">{STAGES[stage].label}</span>
               <span className="text-2xl leading-none font-semibold">{data.insights.pipeline[stage]}</span>
@@ -302,7 +302,7 @@ export function AutomationControl() {
   const outline = "press inline-flex h-9 items-center justify-center gap-2 rounded-md border border-white/35 font-medium hover:border-white disabled:opacity-45 disabled:hover:border-white/35";
 
   return (
-    <section aria-labelledby="automation-control" data-rise data-tour="automation" className="rounded-xl bg-brand-deep p-4 text-white">
+    <section aria-labelledby="automation-control" data-rise data-tour="automation" className="on-dark rounded-xl bg-brand-deep p-4 text-white">
       <header className="mb-3 flex items-center gap-3">
         <Zap aria-hidden className="size-5 text-marigold" strokeWidth={1.75} />
         <h2 id="automation-control" className="flex-1 text-lg font-semibold">Automation control</h2>
