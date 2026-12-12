@@ -32,7 +32,7 @@ cfg = {**config.get_default_user_config(), "last_seen_version": APP_VERSION, "dr
        "resume_path": RESUME, "target_locations": ["Hyderabad", "Bengaluru", "Remote"], "experience_years": 1,
        "candidate_profile": {"full_name": "Demo User", "current_ctc": "4.5 LPA", "expected_ctc": "8 LPA", "notice_period": "30 days", "city": "Hyderabad"}}
 config.save_user_config(cfg)
-config.GEMINI_API_KEY = "demo"
+config.GEMINI_API_KEY = "demo"  # pragma: allowlist secret
 from core.tracker import JobTracker  # noqa: E402
 random.seed(7)
 t = JobTracker()
