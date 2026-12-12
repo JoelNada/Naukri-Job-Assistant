@@ -1,4 +1,4 @@
-import { FileText, Mail, Sparkles, UserRound } from "lucide-react";
+import { Sparkles } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, ApiError, type Settings } from "./api";
 import { Card, Field } from "./components";
@@ -135,13 +135,13 @@ function ProfileSettings() {
   const models = [...new Set([settings.gemini_model, ...settings.model_options])];
   return (
     <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); void save(); }}>
-      <Card icon={Sparkles} title="Gemini AI" note="Answers screening questions and scores how well a job matches">
+      <Card title="Gemini AI" note="Answers screening questions and scores how well a job matches">
         <div className="grid gap-4 sm:grid-cols-[1.6fr_1fr]">
           <SecretField name="gemini_api_key" label="API key" hint="Create a key in Google AI Studio and paste it here." bind={bind("gemini_api_key")} />
           <Field label="Model">{(p) => <select {...p} {...bind("gemini_model")} className="field">{models.map((m) => <option key={m}>{m}</option>)}</select>}</Field>
         </div>
       </Card>
-      <Card icon={FileText} title="Resume" note="PDF, Word or text file">
+      <Card title="Resume" note="PDF, Word or text file">
         <div className="flex flex-wrap items-center gap-2.5">
           <p className="min-w-0 flex-1 truncate" title={settings.resume_path}>{status.setup.resume ?? <span className="text-soft">No file chosen</span>}</p>
           <button type="button" className="btn" onClick={() => void chooseResume()}>Choose file</button>
@@ -150,7 +150,7 @@ function ProfileSettings() {
           </button>
         </div>
       </Card>
-      <Card icon={UserRound} title="Your details" note="Used to answer recruiters' questions. Jobs asking for something left blank here may be skipped.">
+      <Card title="Your details" note="Used to answer recruiters' questions. Jobs asking for something left blank here may be skipped.">
         <div className="grid gap-4 sm:grid-cols-2">
           {PROFILE.map(([key, label, example]) => (
             <Field key={key} label={label}>{(p) => <input {...p} {...bind(key)} placeholder={example && `For example, ${example}`} className="field" />}</Field>
@@ -180,7 +180,6 @@ function EmailSettings() {
   return (
     <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); void save(); }}>
       <Card
-        icon={Mail}
         title="Run summaries by email"
         note="Sent after every run. With Gmail, use an app password instead of your normal one."
         action={<button type="button" className="btn" disabled={sending} onClick={() => void test()}>{sending ? "Sending" : "Send test email"}</button>}

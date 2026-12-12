@@ -131,6 +131,11 @@
   .rise-in {
     animation: rise-in 260ms var(--ease-natural);
   }
+  /* The pipeline bar fills from the left when the dashboard opens. */
+  .grow-in {
+    transform-origin: left;
+    animation: grow-in 600ms var(--ease-natural);
+  }
   /* Messages that appear over the page. */
   .pop-in {
     animation: pop-in 400ms var(--ease-spring-firm);
@@ -212,6 +217,11 @@
     opacity: 0;
     transform: translateY(8px);
     filter: blur(4px);
+  }
+}
+@keyframes grow-in {
+  from {
+    transform: scaleX(0);
   }
 }
 @keyframes pop-in {

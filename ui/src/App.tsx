@@ -1,4 +1,4 @@
-import { Bell, Calendar, ChartNoAxesColumn, House, Layers, PanelLeftClose, PanelLeftOpen, Search, Settings as Gear, X, Zap, type LucideIcon } from "lucide-react";
+import { Bell, Calendar, ChartNoAxesColumn, CircleAlert, House, Layers, PanelLeftClose, PanelLeftOpen, Search, Settings as Gear, X, Zap, type LucideIcon } from "lucide-react";
 import { Component, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { api, type PageId } from "./api";
 import { Dashboard } from "./Dashboard";
@@ -10,7 +10,7 @@ import { UpdateCard, WhatsNewTour } from "./Updates";
 
 const NAV: [PageId, string, LucideIcon][] = [
   ["dashboard", "Dashboard", House],
-  ["discover", "Discover Jobs", Search],
+  ["discover", "Action required", CircleAlert],
   ["applications", "Applications", Layers],
   ["automation", "Automation", Zap],
   ["interviews", "Interviews", Calendar],
@@ -140,9 +140,8 @@ function Sidebar() {
 }
 
 function TopBar() {
-  const { page, go, settings, showApplications } = useStore();
+  const { go, settings, showApplications } = useStore();
   const search = useRef<HTMLInputElement>(null);
-  const { menu, highlight } = useHighlight<HTMLElement>(page);
   useEffect(() => {
     const focus = (event: KeyboardEvent) => {
       if (event.ctrlKey && event.key.toLowerCase() === "k") {
@@ -159,23 +158,8 @@ function TopBar() {
       <div className="flex h-[4.25rem] items-center gap-2 px-3 sm:gap-4 sm:px-6">
       <div className="hidden shrink-0 @xl:block">
         <p className="text-lg leading-tight font-semibold">Naukri Job Assistant</p>
-        <p className="text-sm leading-tight text-soft">Job search & application CRM</p>
+        <p className="text-sm leading-tight text-soft">Searches Naukri and applies for you</p>
       </div>
-      {/* With too little room the sidebar, which has the same pages, takes over. */}
-      <nav ref={menu} aria-label="Main" className="relative hidden min-w-0 flex-1 justify-center gap-1 @min-[1090px]:flex">
-        <span ref={highlight} aria-hidden className="highlight rounded-md bg-brand" />
-        {NAV.map(([id, label, Icon]) => (
-          <button
-            key={id}
-            type="button"
-            aria-current={page === id ? "page" : undefined}
-            onClick={() => go(id)}
-            className={`relative flex h-9 items-center gap-2 rounded-md px-2.5 font-medium whitespace-nowrap transition-colors duration-150 ${page === id ? "text-white" : "hover:bg-paper"}`}
-          >
-            <Icon aria-hidden className="hidden size-[1.1rem] @min-[1400px]:block" strokeWidth={1.75} />{label}
-          </button>
-        ))}
-      </nav>
       <form
         role="search"
         onSubmit={(event) => {
@@ -183,7 +167,7 @@ function TopBar() {
           // The search covers every job found, not only applications.
           showApplications({ search: search.current!.value, stage: "everything" });
         }}
-        className="relative ml-auto max-w-60 min-w-0 flex-1 @[1090px]:shrink-0 @[1090px]:basis-60 @[1090px]:grow-0"
+        className="relative ml-auto max-w-80 min-w-0 flex-1"
       >
         <Search aria-hidden className="absolute top-2.5 left-2.5 size-4 text-soft" />
         <input ref={search} type="text" aria-label="Search jobs and companies" aria-keyshortcuts="Control+K" placeholder="Search jobs, companies" className="field pl-8 @md:pr-14" />

@@ -1,7 +1,7 @@
 import { SlidersHorizontal } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, ApiError, type Settings } from "./api";
-import { Card, Field, Switch } from "./components";
+import { ClassicCard as Card, Field, Switch } from "./components";
 import { useStore } from "./store";
 
 const toForm = (s: Settings) => ({

@@ -220,6 +220,7 @@ class AutomationRunner:
             self.note("info", f"Found {len(jobs)} fresh jobs")
 
             blocked_streak = 0
+            limit_noted = False
             for job in jobs:
                 if self.stop_event.is_set():
                     break
@@ -242,7 +243,10 @@ class AutomationRunner:
                 )
                 self.counts[outcome.status] += 1
                 processed.append((job, outcome.status))
-                self.tracker.record_job(**details, status=outcome.status, reason=outcome.reason, run=self._progress())
+                self.tracker.record_job(**details, status=outcome.status, reason=outcome.reason, run=self._progress(), description=outcome.description)
+                if outcome.status == "ai_limit" and not limit_noted:
+                    limit_noted = True
+                    self.note("error", "Gemini limit reached. Jobs that need AI are listed under Action required for you to apply.")
                 logger.info("%s: %s @ %s (%s)", status_label(outcome.status), job.title, job.company, outcome.reason)
                 kind = {"applied": "success", "dry_run": "success", "failed": "error", "blocked": "error"}.get(outcome.status, "skip")
                 self.note(kind, f"{status_label(outcome.status)}: {job.title}, {job.company}")

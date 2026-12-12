@@ -30,7 +30,8 @@ TERMINAL_SKIP_STATUSES = {
 # Where an application stands. The app sets "applied"; the user moves jobs through the rest.
 STAGES = ("saved", "applied", "under_review", "interview", "offer", "rejected")
 APPLIED_STATUSES = {"applied", "already_applied_on_site"}
-USER_FIELDS = ("stage", "stages", "interview_at", "manual")
+USER_FIELDS = ("stage", "stages", "interview_at", "manual", "prep")
+MAX_DESCRIPTION = 4000
 MAX_RUN_HISTORY = 200
 
 
@@ -230,6 +231,7 @@ class JobTracker:
         status: str,
         reason: str = "",
         run: dict | None = None,
+        description: str = "",
     ) -> None:
         """Save a job's outcome and, if given, the progress of the run it belongs to."""
         if self.data["open"].get("job", {}).get("job_id") == str(job_id):
@@ -244,6 +246,10 @@ class JobTracker:
             self.save()
             return
         kept = {key: previous[key] for key in USER_FIELDS if key in previous}
+        # Kept for interview preparation; an empty read on a later visit keeps the earlier text.
+        kept_description = description.strip()[:MAX_DESCRIPTION] or previous.get("description", "")
+        if kept_description:
+            kept["description"] = kept_description
         if kept.get("stage") == "saved" and status in APPLIED_STATUSES:
             del kept["stage"]
         self.data["jobs"][str(job_id)] = {
@@ -281,6 +287,15 @@ class JobTracker:
         if stage != "saved" and record.get("status") not in APPLIED_STATUSES:
             # The user applied to this one themselves, for example on a company site.
             stages.setdefault("applied", now)
+        self.save()
+
+    @_synced
+    def set_prep(self, job_id: str, prep: dict) -> None:
+        """Save interview preparation for a job, or the reason it could not be made."""
+        record = self.data["jobs"].get(str(job_id))
+        if record is None:
+            raise ValueError("That job is no longer in your history.")
+        record["prep"] = {**prep, "made_at": datetime.now().isoformat(timespec="seconds")}
         self.save()
 
     @_synced

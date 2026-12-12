@@ -14,7 +14,7 @@ from core import applier, browser, job_scraper, profile_refresher
 from core.applier import ApplyOutcome, _is_save_apply_success, safe_apply_to_job
 from core.browser import SessionExpiredError, SiteBlockedError
 from core.job_scraper import JobListing
-from core.questionnaire import ResolutionResult
+from core.questionnaire import AiLimitError, ResolutionResult
 from core.tracker import JobTracker
 
 JOB_ID = "100000000001"
@@ -122,6 +122,15 @@ class TestApply(BrowserTestCase):
         solver = MagicMock()
         solver.solve.return_value = ResolutionResult("Python, Go", "llm", 90.0)
         self.assertEqual(safe_apply_to_job(self.page, JOB, solver).status, "failed")
+        self.assertIsNone(self.page.evaluate("window.saves ?? null"))
+
+    def test_a_used_up_ai_key_leaves_the_job_for_the_user(self) -> None:
+        self.serve(button("Apply", OPEN_DRAWER) + drawer("Do you know Python?"))
+        solver = MagicMock()
+        solver.solve.side_effect = AiLimitError("Gemini API limit reached")
+        result = safe_apply_to_job(self.page, JOB, solver)
+        self.assertEqual(result.status, "ai_limit")
+        self.assertIn("Gemini API limit reached", result.reason)
         self.assertIsNone(self.page.evaluate("window.saves ?? null"))
 
     def test_error_after_click_is_unconfirmed(self) -> None:

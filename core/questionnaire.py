@@ -93,6 +93,21 @@ def create_genai_client(api_key: str) -> Any:
     return genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=60_000))
 
 
+AI_LIMIT_MESSAGE = "Gemini API limit reached"
+_LIMIT_TEXT = re.compile(r"\b429\b|resource[_ ]exhausted|quota|rate[ -]?limit|too many requests", re.IGNORECASE)
+
+
+class AiLimitError(RuntimeError):
+    """The user's Gemini key hit its quota or rate limit. The job needs the user, not a profile change."""
+
+
+def is_ai_limit_error(exc: BaseException) -> bool:
+    """Return True when an AI error means "too many requests" or "out of quota" rather than a bad answer."""
+    if getattr(exc, "code", None) == 429 or getattr(exc, "status_code", None) == 429:
+        return True
+    return bool(_LIMIT_TEXT.search(f"{getattr(exc, 'status', '')} {exc}"))
+
+
 def build_candidate_context(resume_text: str = "") -> str:
     """Build a structured candidate summary from GUI profile settings and resume text."""
     lines: list[str] = []
@@ -278,6 +293,8 @@ class QuestionnaireSolver:
         self.gemini_api_key = (config.GEMINI_API_KEY if gemini_api_key is None else gemini_api_key).strip()
         self.fuzzy_threshold = config.FUZZY_MATCH_THRESHOLD if fuzzy_threshold is None else fuzzy_threshold
         self._genai_client = None
+        # Set once the key hits its limit: later questions in the run go to the user without calling again.
+        self.limit_hit = ""
         self._resume_text = extract_resume_text(config.RESUME_PATH)
         self._candidate_context = build_candidate_context(self._resume_text)
 
@@ -293,6 +310,8 @@ class QuestionnaireSolver:
         client = self._get_genai_client()
         if client is None:
             return None
+        if self.limit_hit:
+            raise AiLimitError(self.limit_hit)
 
         options_text = " | ".join(question.options) if question.options else "None (free text / number input)"
         context_block = self._candidate_context or "No candidate details were provided."
@@ -354,6 +373,10 @@ class QuestionnaireSolver:
             logger.info("Gemini answered '%s' -> '%s'", question.prompt, raw)
             return ResolutionResult(answer=raw, source="llm", confidence=90.0)
         except Exception as exc:
+            if is_ai_limit_error(exc):
+                self.limit_hit = AI_LIMIT_MESSAGE
+                logger.warning("Gemini limit reached; jobs that need AI answers are left for you to apply to.")
+                raise AiLimitError(AI_LIMIT_MESSAGE) from exc
             logger.warning("Gemini failed for '%s': %s", question.prompt, exc)
             return None
 

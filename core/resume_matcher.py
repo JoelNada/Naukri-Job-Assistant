@@ -8,7 +8,7 @@ import re
 from typing import TYPE_CHECKING
 
 import config
-from core.questionnaire import create_genai_client
+from core.questionnaire import AI_LIMIT_MESSAGE, AiLimitError, create_genai_client, is_ai_limit_error
 from core.stopping import interruptible
 
 if TYPE_CHECKING:
@@ -141,6 +141,9 @@ def score_resume_job_match(
                 reason = str(data.get("reason", "")).strip() or "AI match evaluation"
                 return score, reason
         except Exception as exc:
+            if is_ai_limit_error(exc):
+                # A keyword score here could skip a good job as a low match only because the AI was unavailable.
+                raise AiLimitError(AI_LIMIT_MESSAGE) from exc
             logger.warning("Gemini resume match scoring failed, using keyword fallback: %s", exc)
 
     return _fallback_keyword_score(resume_text, job_title, job_description)

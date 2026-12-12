@@ -15,6 +15,7 @@ STATUS_LABELS = {
     "skipped_external": "Company site",
     "skipped_low_match": "Low match",
     "skipped_unknown_question": "Unknown question",
+    "ai_limit": "AI limit reached",
     "blocked": "Blocked by Naukri",
     "failed": "Failed",
     "manual": "Added by you",

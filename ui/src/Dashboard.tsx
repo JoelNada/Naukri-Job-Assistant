@@ -4,7 +4,7 @@ import {
 } from "lucide-react";
 import { Fragment, useState, type ReactNode } from "react";
 import { api, type Activity, type Kpi, type Settings, type Stage } from "./api";
-import { ActivityChart, Card, CompanyMark, Dialog, Empty, Field, JobTable, RangePicker, STAGES, Switch, Tag } from "./components";
+import { ActivityChart, ClassicCard as Card, CompanyMark, Dialog, Empty, Field, JobTable, RangePicker, STAGES, Switch, Tag } from "./components";
 import { clock, dayAndTime, duration, greeting, plural, shortDate, todayLabel } from "./format";
 import { SearchLimits } from "./SearchLimits";
 import { useStore } from "./store";

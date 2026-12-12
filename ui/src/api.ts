@@ -15,6 +15,16 @@ export interface Job {
   interviewAt: string | null;
   hasLink: boolean;
   manual: boolean;
+  prep: Prep | null;
+}
+export interface Prep {
+  error?: string;
+  summary?: string;
+  questions?: { question: string; why: string; points: string[] }[];
+  revise?: string[];
+  ask?: string[];
+  from_description?: boolean;
+  made_at: string;
 }
 export interface Run {
   started_at: string;
@@ -44,6 +54,8 @@ export interface Status {
   };
   update: { version: string; notes: string[] } | null;
   revision: number;
+  /** Jobs whose interview preparation is being made now. */
+  preparing: string[];
 }
 export interface AppInfo {
   version: string;
@@ -144,6 +156,7 @@ export const api = {
   checkLogin: () => call<null>("check_login"),
   setStage: (id: string, stage: Stage, interviewAt: string | null = null) => call<null>("set_stage", id, stage, interviewAt),
   addApplication: (job: Record<string, string>) => call<string>("add_application", job),
+  prepareInterview: (id: string) => call<null>("prepare_interview", id),
   removeApplication: (id: string) => call<null>("remove_application", id),
   openJob: (id: string) => call<null>("open_job", id),
   exportCsv: (ids: string[]) => call<string | null>("export_csv", ids),

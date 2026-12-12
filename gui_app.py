@@ -20,7 +20,8 @@ from core.browser import browser_name, is_profile_in_use
 from core.insights import build_insights, job_view
 from core.job_export import export_jobs_csv
 from core.notifier import _send_email, create_file_handler
-from core.questionnaire import extract_profile_and_keywords_from_resume
+from core.interview_prep import generate_interview_prep
+from core.questionnaire import AiLimitError, build_candidate_context, extract_profile_and_keywords_from_resume, extract_resume_text
 from core.runner import AutomationRunner
 from core.settings_form import SettingsError, merge_settings, settings_view
 from core.tracker import JobTracker
@@ -93,6 +94,8 @@ class Api:
         self._log = log_handler
         self._window: Any = None
         self._settings_lock = threading.Lock()
+        self._prep_lock = threading.Lock()
+        self._preparing: set[str] = set()  # jobs whose interview preparation is being made
 
     # ── Reading ───────────────────────────────────────────────────────────────
     @_bridge
@@ -108,6 +111,7 @@ class Api:
             "setup": self._setup(),
             "update": self._updates.available,
             "revision": self._tracker.revision,
+            "preparing": sorted(self._preparing),
         }
 
     @_bridge
@@ -147,6 +151,9 @@ class Api:
         unconfirmed = sum(r.get("status") == "unconfirmed" and not r.get("stage") for r in records)
         if unconfirmed:
             notices.append({"page": "applications", "text": f"{unconfirmed} application{'s' * (unconfirmed > 1)} not confirmed by Naukri. Check and update the stage."})
+        limited = sum(r.get("status") == "ai_limit" and not r.get("stage") for r in records)
+        if limited:
+            notices.append({"page": "discover", "text": f"{limited} job{'s' * (limited > 1)} left for you: your Gemini API limit was reached. Apply from Action required."})
         unanswered = sum(r.get("status") == "skipped_unknown_question" for r in records)
         if unanswered:
             notices.append({"page": "settings", "text": f"{unanswered} job{'s' * (unanswered > 1)} skipped because a question could not be answered. Complete your profile."})
@@ -203,6 +210,43 @@ class Api:
     @_bridge
     def set_stage(self, job_id: str, stage: str, interview_at: str | None = None) -> None:
         self._tracker.set_stage(job_id, stage, interview_at)
+        prep = (self._tracker.get_job(job_id) or {}).get("prep")
+        # Reaching the interview stage starts preparation on its own, once, when an AI key is saved.
+        if stage == "interview" and config.GEMINI_API_KEY and (not prep or prep.get("error")):
+            self._start_prep(job_id)
+
+    @_bridge
+    def prepare_interview(self, job_id: str) -> None:
+        if not self._tracker.get_job(job_id):
+            raise ValueError("That job is no longer in your history.")
+        if not config.GEMINI_API_KEY:
+            raise ValueError("Add and save your Gemini API key under Settings first.")
+        self._start_prep(job_id)
+
+    def _start_prep(self, job_id: str) -> None:
+        with self._prep_lock:
+            if job_id in self._preparing:
+                return
+            self._preparing.add(job_id)
+        threading.Thread(target=self._make_prep, args=(job_id,), daemon=True).start()
+
+    def _make_prep(self, job_id: str) -> None:
+        try:
+            job = self._tracker.get_job(job_id) or {}
+            context = build_candidate_context(extract_resume_text(config.RESUME_PATH))
+            try:
+                prep = generate_interview_prep(job, context, config.GEMINI_API_KEY, config.GEMINI_MODEL)
+            except AiLimitError:
+                prep = {"error": "Your Gemini API limit was reached. Try again later."}
+            except Exception as exc:
+                logger.warning("Interview preparation failed for %s: %s", job.get("company"), exc)
+                prep = {"error": "The preparation could not be made. Try again."}
+            self._tracker.set_prep(job_id, prep)
+        except Exception as exc:
+            logger.exception("Could not save interview preparation: %s", exc)
+        finally:
+            with self._prep_lock:
+                self._preparing.discard(job_id)
 
     @_bridge
     def add_application(self, job: dict[str, str]) -> str:

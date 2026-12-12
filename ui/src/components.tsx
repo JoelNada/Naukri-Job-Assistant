@@ -32,7 +32,6 @@ export function StageTag({ job }: { job: Job }) {
 }
 
 interface CardProps {
-  icon?: LucideIcon;
   title: string;
   note?: string;
   action?: ReactNode;
@@ -41,7 +40,24 @@ interface CardProps {
   tour?: string;
   children: ReactNode;
 }
-export function Card({ icon: Icon, title, note, action, className = "", tour, children }: CardProps) {
+export function Card({ title, note, action, className = "", tour, children }: CardProps) {
+  const id = useId();
+  return (
+    <section aria-labelledby={id} data-tour={tour} className={`card flex min-w-0 flex-col p-5 ${className}`}>
+      <header className="mb-3 flex flex-wrap items-start gap-x-3 gap-y-2.5">
+        <div className="min-w-0 flex-1 basis-36">
+          <h2 id={id} className="text-lg leading-tight font-semibold tracking-[-0.01em]">{title}</h2>
+          {note && <p className="text-sm text-soft">{note}</p>}
+        </div>
+        {action}
+      </header>
+      {children}
+    </section>
+  );
+}
+
+/** The original card look, kept for the Dashboard. */
+export function ClassicCard({ icon: Icon, title, note, action, className = "", tour, children }: CardProps & { icon?: LucideIcon }) {
   const id = useId();
   return (
     <section aria-labelledby={id} data-tour={tour} className={`card flex min-w-0 flex-col p-4 ${className}`}>

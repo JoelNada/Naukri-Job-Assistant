@@ -30,6 +30,7 @@ def job_view(record: dict[str, Any]) -> dict[str, Any]:
         "interviewAt": record.get("interview_at") if effective_stage(record) == "interview" else None,
         "hasLink": str(record.get("url") or "").startswith(("https://", "http://")),
         "manual": bool(record.get("manual")),
+        "prep": record.get("prep") if isinstance(record.get("prep"), dict) else None,
     }
 
 

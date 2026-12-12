@@ -20,7 +20,7 @@ from core.browser import (
     is_login_page_url,
 )
 from core.job_scraper import JobListing, is_external_apply_label
-from core.questionnaire import QuestionItem, QuestionnaireSolver
+from core.questionnaire import AiLimitError, QuestionItem, QuestionnaireSolver
 from core.stopping import RunStopped, check_stop
 from core.resume_matcher import extract_job_description_from_page, score_resume_job_match
 
@@ -36,9 +36,11 @@ class ApplyOutcome:
     """Result of attempting to apply to a single Naukri job."""
 
     status: str  # "applied", "dry_run", "skipped_external", "skipped_low_match", "skipped_unknown_question",
-    # "already_applied_on_site", "unconfirmed" (clicked, but no proof it was submitted), "blocked", "failed"
+    # "already_applied_on_site", "unconfirmed" (clicked, but no proof it was submitted), "blocked", "failed",
+    # "ai_limit" (the user's AI key hit its limit, so the user must apply themselves)
     reason: str = ""
     match_score: int | None = None
+    description: str = ""  # key skills and job description, kept for interview preparation
 
 
 def _is_naukri_url(url: str) -> bool:
@@ -394,6 +396,7 @@ def apply_to_job(
     current_match_score: int | None = None
     signals_before: set[str] = set()
     clicked_apply = False
+    job_description = ""
 
     def _on_response(response):
         if response.status == 200 and _is_save_apply_success(response.url, job.job_id):
@@ -421,7 +424,14 @@ def apply_to_job(
                 pass
         if current_match_score is not None and f"{current_match_score}%" not in reason:
             reason = f"[{current_match_score}% Match] {reason}".strip()
-        return ApplyOutcome(status=status, reason=reason, match_score=current_match_score)
+        return ApplyOutcome(status=status, reason=reason, match_score=current_match_score, description=job_description)
+
+    def ai_limit(exc: AiLimitError, what: str) -> ApplyOutcome:
+        try:
+            solver.limit_hit = str(exc)
+        except AttributeError:
+            pass
+        return settle_and_return("ai_limit", f"{exc}: could not {what}. Apply yourself from Action required.")
 
     try:
         status_code: int | None = None
@@ -460,14 +470,24 @@ def apply_to_job(
             logger.info("Skipping external job %s (%s)", job.job_id, btn_text)
             return settle_and_return("skipped_external", btn_text)
 
+        try:
+            job_description = extract_job_description_from_page(page)
+        except Exception as exc:
+            logger.debug("Could not read the job description: %s", exc)
+
         if match_filter_enabled and resume_text.strip():
-            jd_text = extract_job_description_from_page(page)
-            score, match_reason = score_resume_job_match(
-                resume_text=resume_text,
-                job_title=job.title,
-                job_company=job.company,
-                job_description=jd_text,
-            )
+            limit = getattr(solver, "limit_hit", "")
+            if isinstance(limit, str) and limit:
+                return ai_limit(AiLimitError(limit), "score the resume match")
+            try:
+                score, match_reason = score_resume_job_match(
+                    resume_text=resume_text,
+                    job_title=job.title,
+                    job_company=job.company,
+                    job_description=job_description,
+                )
+            except AiLimitError as exc:
+                return ai_limit(exc, "score the resume match")
             current_match_score = score
             if score < match_threshold:
                 logger.info(
@@ -531,7 +551,11 @@ def apply_to_job(
                     human_delay(1.0, 1.5)
                 break
 
-            resolution = solver.solve(question)
+            try:
+                resolution = solver.solve(question)
+            except AiLimitError as exc:
+                _close_drawer_safely(page, drawer)
+                return ai_limit(exc, f"answer '{question.prompt[:80]}'")
             if resolution.answer is None:
                 logger.warning(
                     "Safe skip on job %s due to unknown mandatory question: '%s'",

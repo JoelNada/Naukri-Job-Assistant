@@ -362,7 +362,7 @@ class TestInterface(AppTestCase):
 
     def test_every_page_opens(self) -> None:
         self.open()
-        for name in ("Discover Jobs", "Applications", "Automation", "Interviews", "Analytics", "Settings", "Dashboard"):
+        for name in ("Action required", "Applications", "Automation", "Interviews", "Analytics", "Settings", "Dashboard"):
             self.page.get_by_label("Sidebar").get_by_role("button", name=name).click()
             expect(self.page.get_by_role("heading", level=1)).to_be_visible()
         expect(self.page.get_by_role("heading", name="Search & limits")).to_be_visible()

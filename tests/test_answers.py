@@ -19,6 +19,14 @@ from core.resume_matcher import extract_job_description_from_page, score_resume_
 from tests.test_browser_flows import BrowserTestCase
 
 
+class SimpleNamespace_error(Exception):
+    """An error shaped like the Gemini library's, carrying an HTTP status code."""
+
+    def __init__(self, code: int) -> None:
+        super().__init__("request failed")
+        self.code = code
+
+
 def ai_replying(text: str | None = None, error: Exception | None = None) -> MagicMock:
     client = MagicMock()
     client.models.generate_content.side_effect = error
@@ -57,8 +65,20 @@ class TestAiAnswers(unittest.TestCase):
         self.assertIn("Never invent", prompt)
 
     def test_a_failing_ai_leaves_the_question_unanswered(self) -> None:
-        with patch.object(questionnaire, "create_genai_client", return_value=ai_replying(error=RuntimeError("quota"))), patch.object(questionnaire, "_LEGACY_QA_RULES", []):
+        with patch.object(questionnaire, "create_genai_client", return_value=ai_replying(error=RuntimeError("server error"))), patch.object(questionnaire, "_LEGACY_QA_RULES", []):
             self.assertIsNone(QuestionnaireSolver(gemini_api_key="test").solve(QuestionItem("Do you know Python?")).answer)
+
+    def test_a_used_up_key_is_reported_and_not_called_again(self) -> None:
+        for error in (RuntimeError("429 RESOURCE_EXHAUSTED"), RuntimeError("You exceeded your current quota"), SimpleNamespace_error(429)):
+            with self.subTest(str(error)):
+                client = ai_replying(error=error)
+                with patch.object(questionnaire, "create_genai_client", return_value=client), patch.object(questionnaire, "_LEGACY_QA_RULES", []):
+                    solver = QuestionnaireSolver(gemini_api_key="test")
+                    with self.assertRaises(questionnaire.AiLimitError):
+                        solver.solve(QuestionItem("Do you know Python?"))
+                    with self.assertRaises(questionnaire.AiLimitError):
+                        solver.solve(QuestionItem("Do you know Java?"))
+                self.assertEqual(client.models.generate_content.call_count, 1)
 
 
 class TestResume(unittest.TestCase):
@@ -101,8 +121,13 @@ class TestMatchScore(unittest.TestCase):
         self.assertEqual(self.score(ai_replying(json.dumps({"score": 250, "reason": "Great"}))), (100, "Great"))
 
     def test_words_are_compared_when_the_ai_fails(self) -> None:
-        for client in (ai_replying(error=RuntimeError("quota")), ai_replying("no score here")):
+        for client in (ai_replying(error=RuntimeError("server error")), ai_replying("no score here")):
             self.assertIn("Keyword overlap", self.score(client)[1])
+
+    def test_a_used_up_key_is_not_scored_by_keywords(self) -> None:
+        # A keyword score could skip a good job as a low match only because the AI was unavailable.
+        with self.assertRaises(questionnaire.AiLimitError):
+            self.score(ai_replying(error=RuntimeError("429 Too Many Requests")))
 
     def test_nothing_to_compare(self) -> None:
         self.assertEqual(score_resume_job_match(" ", "Dev", "Acme", "text")[0], 0)
