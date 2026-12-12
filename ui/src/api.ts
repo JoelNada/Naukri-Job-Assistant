@@ -1,0 +1,167 @@
+export type Stage = "saved" | "applied" | "under_review" | "interview" | "offer" | "rejected";
+export type PageId = "dashboard" | "discover" | "applications" | "automation" | "interviews" | "analytics" | "settings";
+
+export interface Job {
+  id: string;
+  title: string;
+  company: string;
+  status: string;
+  statusLabel: string;
+  stage: Stage | null;
+  match: string;
+  reason: string;
+  seenOn: string;
+  appliedOn: string | null;
+  interviewAt: string | null;
+  hasLink: boolean;
+  manual: boolean;
+  prep: Prep | null;
+}
+export interface Prep {
+  error?: string;
+  summary?: string;
+  questions?: { question: string; why: string; points: string[] }[];
+  revise?: string[];
+  ask?: string[];
+  from_description?: boolean;
+  made_at: string;
+}
+export interface Run {
+  started_at: string;
+  finished_at: string;
+  dry_run: boolean;
+  status: "completed" | "stopped" | "failed";
+  scanned: number;
+  counts: Record<string, number>;
+}
+export interface Activity {
+  id: number;
+  time: string;
+  kind: "info" | "success" | "skip" | "error";
+  text: string;
+}
+export interface Status {
+  state: "idle" | "running" | "stopping" | "login" | "checking";
+  dryRun: boolean;
+  message: string;
+  activity: Activity[];
+  quota: { used: number; cap: number };
+  setup: {
+    session: { logged_in?: boolean; checked_at?: string };
+    browser: string | null;
+    gemini: boolean;
+    resume: string | null;
+  };
+  update: { version: string; notes: string[] } | null;
+  revision: number;
+  /** Jobs whose interview preparation is being made now. */
+  preparing: string[];
+}
+export interface AppInfo {
+  version: string;
+  upgradedFrom: string | null;
+}
+export interface Kpi {
+  value: number;
+  previous: number;
+}
+export interface DayCount {
+  date: string;
+  count: number;
+}
+export interface LabelCount {
+  label: string;
+  count: number;
+}
+export interface Data {
+  revision: number;
+  jobs: Job[];
+  runs: Run[];
+  insights: {
+    kpis: Record<"applications" | "interviews" | "offers" | "rejections", Kpi>;
+    activity: Record<"7" | "30" | "90", DayCount[]>;
+    pipeline: Record<Stage, number>;
+    outcomes: LabelCount[];
+    keywords: LabelCount[];
+  };
+  notices: { page: PageId; text: string }[];
+}
+export interface Settings {
+  search_queries: string[];
+  target_locations: string[];
+  experience_years: number;
+  freshness_value: number;
+  freshness_unit: "hours" | "days";
+  max_pages_per_query: number;
+  daily_cap: number;
+  resume_match_filter_enabled: boolean;
+  resume_match_threshold: number;
+  dry_run: boolean;
+  headless: boolean;
+  enable_profile_refresh: boolean;
+  sidebar_expanded: boolean;
+  resume_path: string;
+  gemini_model: string;
+  smtp_host: string;
+  smtp_port: number;
+  smtp_user: string;
+  notify_email_to: string;
+  candidate_profile: Record<string, string>;
+  secrets_saved: { gemini_api_key: boolean; smtp_password: boolean };
+  model_options: string[];
+}
+
+type Reply = { ok: true; data: unknown } | { ok: false; error: string; fields?: Record<string, string> };
+declare global {
+  interface Window {
+    pywebview?: { api: Record<string, (...args: unknown[]) => Promise<Reply>> };
+  }
+}
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly fields: Record<string, string> = {},
+  ) {
+    super(message);
+  }
+}
+
+/** Resolves once Python's functions can be called. */
+const ready = new Promise<void>((resolve) => {
+  const check = () => window.pywebview?.api?.get_status && resolve();
+  check();
+  window.addEventListener("pywebviewready", check);
+});
+
+async function call<T>(name: string, ...args: unknown[]): Promise<T> {
+  await ready;
+  const reply = await window.pywebview!.api[name](...args);
+  if (!reply.ok) throw new ApiError(reply.error, reply.fields);
+  return reply.data as T;
+}
+
+export const api = {
+  status: () => call<Status>("get_status"),
+  data: () => call<Data>("get_data"),
+  settings: () => call<Settings>("get_settings"),
+  appInfo: () => call<AppInfo>("get_app_info"),
+  markVersionSeen: () => call<null>("mark_version_seen"),
+  checkForUpdates: () => call<string>("check_for_updates"),
+  openUpdate: () => call<null>("open_update"),
+  log: () => call<string[]>("get_log"),
+  startRun: (dryRun: boolean) => call<null>("start_run", dryRun),
+  stopRun: () => call<null>("stop_run"),
+  openLogin: () => call<null>("open_login"),
+  checkLogin: () => call<null>("check_login"),
+  setStage: (id: string, stage: Stage, interviewAt: string | null = null) => call<null>("set_stage", id, stage, interviewAt),
+  addApplication: (job: Record<string, string>) => call<string>("add_application", job),
+  prepareInterview: (id: string) => call<null>("prepare_interview", id),
+  removeApplication: (id: string) => call<null>("remove_application", id),
+  openJob: (id: string) => call<null>("open_job", id),
+  exportCsv: (ids: string[]) => call<string | null>("export_csv", ids),
+  saveSettings: (changes: object) => call<Settings>("save_settings", changes),
+  chooseResume: () => call<Settings | null>("choose_resume"),
+  autofill: () => call<Settings>("autofill_from_resume"),
+  testEmail: () => call<string>("send_test_email"),
+};

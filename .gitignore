@@ -11,6 +11,9 @@ build/
 dist/
 dist_installer/
 
+# Interface packages
+node_modules/
+
 # Personal / Runtime Data
 .env
 profile_data.py
@@ -19,6 +22,7 @@ logs/
 *.pdf
 *.docx
 *.log
+*.corrupt*
 
 # IDE / OS
 .vscode/

@@ -5,12 +5,13 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
-from urllib.parse import quote_plus
+from typing import Callable
 
 from playwright.sync_api import Page
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 import config
-from core.browser import human_delay, is_login_page_url
+from core.browser import SessionExpiredError, SiteBlockedError, human_delay, is_access_denied, is_login_page_url
 
 logger = logging.getLogger(__name__)
 
@@ -58,54 +59,67 @@ def is_external_apply_label(button_text: str) -> bool:
 
 def build_search_url(
     query: str,
-    locations: list[str],
+    location: str = "",
     *,
-    experience: int = config.EXPERIENCE_YEARS,
-    freshness_days: int = config.FRESHNESS_DAYS,
-    page_num: int = 1,
+    experience: int | None = None,
+    freshness_days: int | None = None,
 ) -> str:
-    """Construct a Naukri job search URL for the given query, locations, and page."""
+    """Construct a Naukri job search URL for one query in one city (or anywhere)."""
+    # Read at call time so settings changed in the GUI apply without a restart.
+    experience = config.EXPERIENCE_YEARS if experience is None else experience
+    freshness_days = config.FRESHNESS_DAYS if freshness_days is None else freshness_days
     query_slug = _slugify(query)
-    loc_joined = ", ".join(locations) if locations else ""
-    if loc_joined:
-        loc_slug = "-".join(_slugify(loc) for loc in locations)
-        base_path = f"https://www.naukri.com/{query_slug}-jobs-in-{loc_slug}"
-    else:
-        base_path = f"https://www.naukri.com/{query_slug}-jobs"
+    base_path = f"https://www.naukri.com/{query_slug}-jobs"
+    if location:
+        base_path += f"-in-{_slugify(location)}"
 
-    if page_num > 1:
-        base_path = f"{base_path}-{page_num}"
+    # Do not add k= or l=: with them present Naukri ignores both experience and jobAge.
+    return f"{base_path}?experience={experience}&jobAge={freshness_days}"
 
-    params = [
-        f"k={quote_plus(query)}",
-        f"experience={experience}",
-        f"jobAge={freshness_days}",
-    ]
-    if loc_joined:
-        params.insert(1, f"l={quote_plus(loc_joined)}")
 
-    return f"{base_path}?{'&'.join(params)}"
+CARD_SELECTOR = "div.srp-jobtuple-wrapper, article.jobTuple, [data-job-id]"
+FIRST_TITLE_SELECTOR = ".srp-jobtuple-wrapper a.title, .jobTuple a.title, [data-job-id] a.title"
+
+
+def _go_to_next_page(page: Page) -> bool:
+    """Click Naukri's own Next link. Opening a '-2' address directly can show page 1 again."""
+    next_link = page.locator("a:has-text('Next')").last
+    if next_link.count() == 0:
+        return False
+    try:
+        before = page.locator(FIRST_TITLE_SELECTOR).first.get_attribute("href")
+        next_link.click(timeout=5_000)
+        page.wait_for_function(
+            "([selector, before]) => { const a = document.querySelector(selector); return a && a.getAttribute('href') !== before; }",
+            arg=[FIRST_TITLE_SELECTOR, before],
+            timeout=10_000,
+        )
+    except PlaywrightTimeoutError:
+        return False
+    human_delay(2.5, 4.5)
+    return True
 
 
 def parse_posted_age_hours(text: str) -> float | None:
-    """Parse Naukri's posted-time label (e.g. '2 hours ago', 'Just now') into hours."""
-    if not text:
-        return None
-    low = text.strip().lower()
-    if any(k in low for k in ("just now", "few second", "today")):
+    """Return the oldest a job can be, in hours, given Naukri's posted label (None if unreadable).
+
+    Naukri rounds down to whole days, so '1 Day Ago' can mean anything up to 48 hours.
+    Labels for the current day carry no exact hour and count as fresh.
+    """
+    low = (text or "").strip().lower()
+    if re.search(r"just now|today|few (sec|min|hour|hr)", low):
         return 0.0
-    m = re.search(r"(\d+)\s*\+?\s*(min|minute|mins|minutes|hr|hrs|hour|hours|day|days)", low)
+    if "yesterday" in low:
+        return 48.0
+    m = re.search(r"(\d+)\s*\+?\s*(min|hr|hour|day|week|month)", low)
     if not m:
         return None
-    val = float(m.group(1))
-    unit = m.group(2)
-    if unit.startswith("min"):
-        return val / 60.0
-    if unit.startswith(("hr", "hour")):
-        return val
-    if unit.startswith("day"):
-        return val * 24.0
-    return None
+    value, unit = float(m.group(1)), m.group(2)
+    if unit == "min":
+        return value / 60.0
+    if unit in ("hr", "hour"):
+        return value
+    return (value + 1) * {"day": 24.0, "week": 168.0, "month": 720.0}[unit]
 
 
 def _scrape_cards_on_page(page: Page, query: str, max_age_hours: float | None = None) -> list[JobListing]:
@@ -161,7 +175,10 @@ def _scrape_cards_on_page(page: Page, query: str, max_age_hours: float | None = 
                 post_el = card.locator("span.job-post-day, .job-post-day, span[class*='post-day']").first
                 posted_text = (post_el.inner_text() if post_el.count() > 0 else "").strip()
                 posted_hours = parse_posted_age_hours(posted_text)
-                if posted_hours is not None and posted_hours > max_age_hours:
+                if posted_hours is None:
+                    logger.warning("Skipping '%s': could not read when it was posted ('%s').", title, posted_text)
+                    continue
+                if posted_hours > max_age_hours:
                     logger.debug("Skipping '%s' (%s > %.1fh limit).", title, posted_text, max_age_hours)
                     continue
 
@@ -188,39 +205,50 @@ def collect_jobs(
     queries: list[str] | None = None,
     locations: list[str] | None = None,
     *,
-    max_pages_per_query: int = config.MAX_PAGES_PER_QUERY,
+    max_pages_per_query: int | None = None,
+    should_stop: Callable[[], bool] = lambda: False,
 ) -> list[JobListing]:
     """Iterate configured search queries and paginate to collect unique job listings."""
     search_queries = queries or config.SEARCH_QUERIES
+    max_pages_per_query = config.MAX_PAGES_PER_QUERY if max_pages_per_query is None else max_pages_per_query
     target_locations = config.TARGET_LOCATIONS if locations is None else locations
 
     seen_ids: set[str] = set()
     collected: list[JobListing] = []
 
-    max_age_hours = float(config.FRESHNESS_VALUE) if config.FRESHNESS_UNIT == "hours" else None
-    for query in search_queries:
+    max_age_hours = float(config.FRESHNESS_VALUE) * (1 if config.FRESHNESS_UNIT == "hours" else 24)
+    # One city at a time: with several in one address, Naukri drops the experience and age filters.
+    searches = [(query, city) for query in search_queries for city in target_locations or [""]]
+    for query, city in searches:
         for page_num in range(1, max_pages_per_query + 1):
-            url = build_search_url(query, target_locations, freshness_days=config.FRESHNESS_DAYS, page_num=page_num)
-            logger.info("Searching Naukri [%s | page %d]: %s", query, page_num, url)
-            page.goto(url, wait_until="domcontentloaded")
-            human_delay(2.5, 4.5)
+            if should_stop():
+                return collected
+            logger.info("Searching Naukri [%s | %s | page %d]", query, city or "any city", page_num)
+            response = None
+            if page_num == 1:
+                response = page.goto(build_search_url(query, city), wait_until="domcontentloaded")
+                human_delay(2.5, 4.5)
+            elif not _go_to_next_page(page):
+                logger.info("No more result pages for '%s'.", query)
+                break
 
             if is_login_page_url(page.url):
-                raise RuntimeError("Session expired during job search (redirected to login).")
+                raise SessionExpiredError("Naukri logged you out during the search. Log in again.")
+            if is_access_denied(page, response.status if response else None):
+                raise SiteBlockedError("Naukri refused the search. The run was stopped; wait before trying again.")
 
             # Wait briefly for job cards to render client-side
             try:
-                page.locator("div.srp-jobtuple-wrapper, article.jobTuple, [data-job-id]").first.wait_for(
-                    state="visible", timeout=8_000
-                )
+                page.locator(CARD_SELECTOR).first.wait_for(state="visible", timeout=8_000)
             except Exception:
                 logger.info("No job cards rendered for '%s' page %d; stopping pagination for query.", query, page_num)
                 break
 
             page_listings = _scrape_cards_on_page(page, query, max_age_hours=max_age_hours)
             if not page_listings:
-                logger.info("Empty results for '%s' page %d; moving to next query.", query, page_num)
-                break
+                # Results are not sorted by date, so later pages can still hold fresh jobs.
+                logger.info("No fresh jobs for '%s' on page %d; checking the next page.", query, page_num)
+                continue
 
             added = 0
             for item in page_listings:

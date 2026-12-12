@@ -5,7 +5,9 @@ from __future__ import annotations
 import html
 import logging
 import smtplib
+import ssl
 import sys
+import time
 from datetime import date
 from email.message import EmailMessage
 from typing import Sequence
@@ -16,27 +18,38 @@ import config
 
 logger = logging.getLogger(__name__)
 
+LOG_FORMAT = "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
+LOG_RETENTION_DAYS = 30
+
+
+def create_file_handler() -> logging.Handler:
+    """Return a handler for today's log file, after deleting logs older than 30 days."""
+    config.ensure_runtime_dirs()
+    for old in config.LOGS_DIR.glob("naukri_bot_*.log"):
+        try:
+            if time.time() - old.stat().st_mtime > LOG_RETENTION_DAYS * 86_400:
+                old.unlink()
+        except OSError as exc:
+            logger.debug("Could not delete old log %s: %s", old.name, exc)
+    handler = logging.FileHandler(config.LOGS_DIR / f"naukri_bot_{date.today().isoformat()}.log", encoding="utf-8")
+    handler.setFormatter(logging.Formatter(LOG_FORMAT))
+    return handler
+
 
 def setup_logging(*, verbose: bool = False) -> logging.Logger:
     """Configure daily file logging (safe under pythonw.exe where stdout may be None)."""
-    config.ensure_runtime_dirs()
-    log_path = config.LOGS_DIR / f"naukri_bot_{date.today().isoformat()}.log"
-
     root = logging.getLogger()
     root.setLevel(logging.DEBUG if verbose else logging.INFO)
     root.handlers.clear()
 
-    formatter = logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s")
-
-    file_handler = logging.FileHandler(log_path, encoding="utf-8")
+    file_handler = create_file_handler()
     file_handler.setLevel(logging.DEBUG if verbose else logging.INFO)
-    file_handler.setFormatter(formatter)
     root.addHandler(file_handler)
 
     if sys.stdout is not None:
         console_handler = logging.StreamHandler(sys.stdout)
         console_handler.setLevel(logging.DEBUG if verbose else logging.INFO)
-        console_handler.setFormatter(formatter)
+        console_handler.setFormatter(logging.Formatter(LOG_FORMAT))
         root.addHandler(console_handler)
 
     return root
@@ -55,7 +68,7 @@ def _send_email(subject: str, body: str, html_body: str | None = None) -> None:
         msg.add_alternative(html_body, subtype="html")
 
     with smtplib.SMTP(config.SMTP_HOST, config.SMTP_PORT, timeout=20) as smtp:
-        smtp.starttls()
+        smtp.starttls(context=ssl.create_default_context())
         smtp.login(config.SMTP_USER, config.SMTP_PASSWORD)
         smtp.send_message(msg)
     logger.info("Sent summary email to %s", config.NOTIFY_EMAIL_TO)
@@ -85,7 +98,8 @@ def send_summary_notification(subject: str, body: str, html_body: str | None = N
     try:
         _send_telegram(subject, body)
     except Exception as exc:
-        logger.warning("Telegram notification failed: %s", exc)
+        # Request errors quote the address, which contains the bot token.
+        logger.warning("Telegram notification failed: %s", str(exc).replace(config.TELEGRAM_BOT_TOKEN or "\0", "***"))
 
 
 def build_skipped_external_sections(

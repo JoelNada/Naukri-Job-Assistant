@@ -1,0 +1,263 @@
+@import "tailwindcss";
+
+/* Bottle green for action, marigold for attention, on cool paper. Colour always carries meaning. */
+@theme {
+  --font-sans: "Anek Latin Variable", "Segoe UI", sans-serif;
+  /* Quick to start and soft to land; the springs settle just past their end point. */
+  --ease-natural: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-spring: linear(0, 0.065, 0.212, 0.386, 0.555, 0.7, 0.815, 0.901, 0.959, 0.996, 1.017, 1.026, 1.028, 1.026, 1.022, 1.017, 1.012, 1.008, 1.005, 1.003, 1);
+  --ease-spring-firm: linear(0, 0.071, 0.225, 0.4, 0.564, 0.701, 0.807, 0.884, 0.937, 0.972, 0.992, 1.004, 1.009, 1.01, 1.01, 1.008, 1.006, 1.005, 1.003, 1.002, 1);
+  --color-paper: #edf1ef;
+  --color-surface: #ffffff;
+  --color-line: #d5ddd9;
+  --color-edge: #7c8d86; /* outlines of things to type in or switch: 3:1 against white */
+  --color-ink: #16302a;
+  --color-soft: #52665f;
+  --color-brand: #0d5c4a;
+  --color-brand-deep: #0a4639;
+  --color-brand-tint: #dcebe5;
+  --color-marigold: #f2b134;
+  --color-marigold-ink: #7a4b00;
+  --color-marigold-tint: #fcefcf;
+  --color-sky: #265a8f;
+  --color-sky-tint: #dde9f5;
+  --color-brick: #a83426;
+  --color-brick-tint: #f9e1dc;
+  --color-mute-tint: #e6ebe8;
+}
+
+/* Gives slightly under the pointer. */
+@utility press {
+  transition:
+    scale 150ms var(--ease-natural),
+    background-color 150ms,
+    border-color 150ms;
+  &:active:not(:disabled) {
+    scale: 0.97;
+  }
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-paper font-sans text-[15px] leading-snug text-ink antialiased;
+    font-variant-numeric: tabular-nums;
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #a9b7b1 transparent;
+  }
+  /* Lets wide tables scroll inside their card instead of widening the page. */
+  .grid > * {
+    min-width: 0;
+  }
+  select {
+    appearance: none;
+    padding-right: 2rem !important;
+    /* Two small strokes that meet: an arrow in the text colour. */
+    background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(-45deg, transparent 50%, currentColor 50%);
+    background-position: right 1.05rem center, right 0.75rem center;
+    background-size: 0.3rem 0.3rem;
+    background-repeat: no-repeat;
+  }
+  button,
+  select,
+  summary {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: not-allowed;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-sky);
+    outline-offset: 2px;
+  }
+  /* Keyboard focus on the calendar button inside a date field. */
+  input[type="date"]:focus-within {
+    outline: 2px solid var(--color-sky);
+    outline-offset: 2px;
+  }
+  .on-dark :focus-visible {
+    outline-color: #fff;
+  }
+  .on-dark dialog :focus-visible {
+    outline-color: var(--color-sky);
+  }
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+}
+
+@layer components {
+  .card {
+    @apply rounded-xl border border-line bg-surface;
+  }
+  .btn {
+    @apply press inline-flex h-9 items-center justify-center gap-2 rounded-md border border-line bg-surface px-3.5 font-medium whitespace-nowrap text-ink hover:border-soft disabled:opacity-50 disabled:hover:border-line;
+  }
+  .btn-primary {
+    @apply border-brand bg-brand text-white hover:border-brand-deep hover:bg-brand-deep;
+  }
+  .field {
+    @apply h-9 w-full max-w-full rounded-md border border-edge bg-surface px-3 text-ink placeholder:text-soft hover:border-ink;
+  }
+  textarea.field {
+    @apply h-auto py-2;
+  }
+  .field[aria-invalid="true"] {
+    @apply border-brick;
+  }
+  .link {
+    @apply min-h-6 font-medium text-brand underline decoration-brand/35 underline-offset-4 hover:decoration-brand;
+  }
+}
+
+@layer components {
+  /* Slides behind the current item of a menu. See useHighlight. */
+  .highlight {
+    @apply pointer-events-none absolute top-0 left-0 forced-colors:border-2;
+    transition:
+      translate 400ms var(--ease-spring),
+      width 400ms var(--ease-spring);
+  }
+
+  /* Text and list items that replace or join others. */
+  .rise-in {
+    animation: rise-in 260ms var(--ease-natural);
+  }
+  /* The pipeline bar fills from the left when the dashboard opens. */
+  .grow-in {
+    transform-origin: left;
+    animation: grow-in 600ms var(--ease-natural);
+  }
+  /* Messages that appear over the page. */
+  .pop-in {
+    animation: pop-in 400ms var(--ease-spring-firm);
+  }
+
+  /* Windows and menus open with a small spring and close faster than they open. */
+  .window {
+    transition:
+      opacity 150ms ease-out,
+      scale 400ms var(--ease-spring-firm),
+      translate 400ms var(--ease-spring-firm);
+    @starting-style {
+      opacity: 0;
+      scale: 0.94;
+      translate: 0 10px;
+    }
+    &::backdrop {
+      background: rgb(22 48 42 / 0.45);
+      transition: background-color 150ms;
+      @starting-style {
+        background: rgb(22 48 42 / 0);
+      }
+    }
+    &[data-closing] {
+      opacity: 0;
+      scale: 0.96;
+      transition:
+        opacity 150ms,
+        scale 150ms ease-in;
+      &::backdrop {
+        background: rgb(22 48 42 / 0);
+      }
+    }
+  }
+  .menu {
+    opacity: 0;
+    scale: 0.98;
+    translate: 0 -4px;
+    transition:
+      opacity 150ms,
+      scale 150ms ease-in,
+      translate 150ms ease-in,
+      overlay 150ms allow-discrete,
+      display 150ms allow-discrete;
+    &:popover-open {
+      opacity: 1;
+      scale: 1;
+      translate: 0 0;
+      transition-duration: 150ms, 260ms, 260ms, 150ms, 150ms;
+      transition-timing-function: ease-out, var(--ease-natural), var(--ease-natural), ease, ease;
+      @starting-style {
+        opacity: 0;
+        scale: 0.97;
+        translate: 0 -6px;
+      }
+    }
+  }
+
+  /* The what's new tour: everything but the thing being explained is dimmed. */
+  .tour::backdrop {
+    background: none;
+  }
+  .tour-light {
+    box-shadow:
+      0 0 0 2px var(--color-marigold),
+      0 0 0 200vmax rgb(22 48 42 / 0.55);
+    transition:
+      translate 350ms var(--ease-natural),
+      width 350ms var(--ease-natural),
+      height 350ms var(--ease-natural);
+  }
+  .tour-card {
+    transition: translate 350ms var(--ease-natural);
+  }
+}
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+    filter: blur(4px);
+  }
+}
+@keyframes grow-in {
+  from {
+    transform: scaleX(0);
+  }
+}
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.94);
+  }
+}
+
+/* Changing pages: the old one leaves quickly, then riseIn() brings in the new one. */
+@keyframes page-out {
+  to {
+    opacity: 0;
+    transform: translateY(-4px);
+    filter: blur(2px);
+  }
+}
+::view-transition-group(*),
+::view-transition-image-pair(*) {
+  animation: none;
+}
+::view-transition-old(root) {
+  display: none;
+}
+::view-transition-new(*) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+::view-transition-old(page) {
+  animation: page-out 120ms ease-in-out forwards;
+  mix-blend-mode: normal;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}

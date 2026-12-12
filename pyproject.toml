@@ -1,0 +1,8 @@
+[tool.mypy]
+files = ["gui_app.py", "main.py", "config.py", "core"]
+ignore_missing_imports = true
+
+[tool.coverage.run]
+source = ["."]
+omit = ["tests/*", "scripts/*"]
+concurrency = ["thread", "greenlet"]
