@@ -15,6 +15,13 @@ from typing import Any, Callable
 
 import webview
 
+if sys.platform.startswith("linux"):
+    # Avoid QtWebEngine GPU/Wayland compositor flickering on Linux (e.g. Crostini).
+    os.environ.setdefault("PYWEBVIEW_GUI", "qt")
+    os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--disable-gpu --disable-gpu-compositing")
+    if os.environ.get("DISPLAY"):
+        os.environ.setdefault("QT_QPA_PLATFORM", "xcb")
+
 import config
 from core.browser import browser_name, is_profile_in_use
 from core.insights import build_insights, job_view
