@@ -94,6 +94,132 @@ def parse_posted_age_hours(text: str) -> float | None:
     return (value + 1) * {"day": 24.0, "week": 168.0, "month": 720.0}[unit]
 
 
+_GENERIC_QUERY_TOKENS = frozenset(
+    {
+        "a",
+        "an",
+        "and",
+        "architect",
+        "associate",
+        "consultant",
+        "dev",
+        "developer",
+        "engineer",
+        "engineering",
+        "executive",
+        "experience",
+        "for",
+        "fresher",
+        "full",
+        "hybrid",
+        "ii",
+        "iii",
+        "in",
+        "india",
+        "intern",
+        "iv",
+        "job",
+        "jobs",
+        "jr",
+        "junior",
+        "lead",
+        "manager",
+        "of",
+        "onsite",
+        "opening",
+        "openings",
+        "part",
+        "principal",
+        "remote",
+        "role",
+        "senior",
+        "software",
+        "specialist",
+        "sr",
+        "staff",
+        "the",
+        "time",
+        "work",
+    }
+)
+
+_CITY_ALIASES: dict[str, tuple[str, ...]] = {
+    "bengaluru": ("bengaluru", "bangalore", "blr"),
+    "bangalore": ("bengaluru", "bangalore", "blr"),
+    "mumbai": ("mumbai", "bombay", "navi mumbai", "thane"),
+    "gurugram": ("gurugram", "gurgaon", "ncr"),
+    "gurgaon": ("gurugram", "gurgaon", "ncr"),
+    "delhi": ("delhi", "new delhi", "ncr", "noida", "gurugram", "gurgaon"),
+    "ncr": ("ncr", "delhi", "new delhi", "noida", "gurugram", "gurgaon"),
+    "noida": ("noida", "greater noida", "ncr"),
+    "hyderabad": ("hyderabad", "secunderabad", "hyd"),
+    "chennai": ("chennai", "madras"),
+    "kolkata": ("kolkata", "calcutta"),
+    "pune": ("pune",),
+    "remote": ("remote", "work from home", "wfh", "anywhere"),
+    "work from home": ("remote", "work from home", "wfh", "anywhere"),
+    "wfh": ("remote", "work from home", "wfh", "anywhere"),
+}
+
+
+def _tokenize_query(text: str) -> list[str]:
+    return re.findall(r"[a-z0-9+#]+", (text or "").lower())
+
+
+def matches_location_filter(job_location: str, target_locations: tuple[str, ...]) -> bool:
+    """Return True when a curated feed card's location matches the configured cities."""
+    targets = [loc.strip().lower() for loc in target_locations if loc.strip()]
+    if not targets:
+        return True
+    loc_text = re.sub(r"\s+", " ", (job_location or "").strip().lower())
+    if not loc_text or "pan india" in loc_text or "anywhere" in loc_text:
+        return True
+    for target in targets:
+        aliases = _CITY_ALIASES.get(target, (target,))
+        if any(alias in loc_text for alias in aliases):
+            return True
+    return False
+
+
+def matches_query_filter(
+    title: str,
+    skills: tuple[str, ...],
+    summary: str,
+    queries: tuple[str, ...],
+    *,
+    default_label: str = "Curated feed",
+) -> str | None:
+    """Return the first configured keyword matching a curated feed card, or None if unrelated."""
+    active_queries = [q.strip() for q in queries if q.strip()]
+    if not active_queries:
+        return default_label
+
+    combined = " ".join([title or "", " ".join(skills), summary or ""]).lower()
+    combined_norm = re.sub(r"\s+", " ", combined).strip()
+    card_tokens = set(_tokenize_query(combined_norm))
+
+    for query in active_queries:
+        q_norm = re.sub(r"\s+", " ", query.lower()).strip()
+        if q_norm and q_norm in combined_norm:
+            return query
+
+        if "full stack" in q_norm or "fullstack" in q_norm:
+            if "fullstack" in card_tokens or "full-stack" in combined_norm or (
+                "full" in card_tokens and "stack" in card_tokens
+            ):
+                return query
+
+        all_tokens = _tokenize_query(q_norm)
+        distinctive = [tok for tok in all_tokens if tok not in _GENERIC_QUERY_TOKENS and len(tok) >= 2]
+        if distinctive:
+            if any(tok in card_tokens for tok in distinctive):
+                return query
+        elif all_tokens and all(tok in card_tokens for tok in all_tokens):
+            return query
+
+    return None
+
+
 @dataclass(frozen=True)
 class PortalCapabilities:
     """Static metadata describing what a job portal supports and how it authenticates."""

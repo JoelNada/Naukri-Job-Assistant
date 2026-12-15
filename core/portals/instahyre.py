@@ -27,6 +27,8 @@ from core.portals.base import (
     host_matches,
     is_external_apply_label,
     make_job_id,
+    matches_location_filter as matches_location_filter,
+    matches_query_filter as _matches_query_filter,
     parse_posted_age_hours,
 )
 from core.questionnaire import QuestionnaireSolver
@@ -93,78 +95,6 @@ _BLOCK_TITLE_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Generic role-level and employment words excluded when matching curated feed cards to user keywords.
-_GENERIC_QUERY_TOKENS = frozenset(
-    {
-        "a",
-        "an",
-        "and",
-        "architect",
-        "associate",
-        "consultant",
-        "dev",
-        "developer",
-        "engineer",
-        "engineering",
-        "executive",
-        "experience",
-        "for",
-        "fresher",
-        "full",
-        "hybrid",
-        "ii",
-        "iii",
-        "in",
-        "india",
-        "intern",
-        "iv",
-        "job",
-        "jobs",
-        "jr",
-        "junior",
-        "lead",
-        "manager",
-        "of",
-        "onsite",
-        "opening",
-        "openings",
-        "part",
-        "principal",
-        "remote",
-        "role",
-        "senior",
-        "software",
-        "specialist",
-        "sr",
-        "staff",
-        "the",
-        "time",
-        "work",
-    }
-)
-
-_CITY_ALIASES: dict[str, tuple[str, ...]] = {
-    "bengaluru": ("bengaluru", "bangalore", "blr"),
-    "bangalore": ("bengaluru", "bangalore", "blr"),
-    "mumbai": ("mumbai", "bombay", "navi mumbai", "thane"),
-    "gurugram": ("gurugram", "gurgaon", "ncr"),
-    "gurgaon": ("gurugram", "gurgaon", "ncr"),
-    "delhi": ("delhi", "new delhi", "ncr", "noida", "gurugram", "gurgaon"),
-    "ncr": ("ncr", "delhi", "new delhi", "noida", "gurugram", "gurgaon"),
-    "noida": ("noida", "greater noida", "ncr"),
-    "hyderabad": ("hyderabad", "secunderabad", "hyd"),
-    "chennai": ("chennai", "madras"),
-    "kolkata": ("kolkata", "calcutta"),
-    "pune": ("pune",),
-    "remote": ("remote", "work from home", "wfh", "anywhere"),
-    "work from home": ("remote", "work from home", "wfh", "anywhere"),
-    "wfh": ("remote", "work from home", "wfh", "anywhere"),
-}
-
-
-def _tokenize(text: str) -> list[str]:
-    return re.findall(r"[a-z0-9+#]+", (text or "").lower())
-
 
 def extract_job_id_from_url(url: str) -> str:
     """Extract Instahyre numeric job/opportunity ID from a job URL."""
@@ -189,56 +119,14 @@ def extract_job_id_from_url(url: str) -> str:
     return digits.group(1) if digits else ""
 
 
-def matches_location_filter(job_location: str, target_locations: tuple[str, ...]) -> bool:
-    """Return True when a curated Instahyre card's location matches the configured cities."""
-    targets = [loc.strip().lower() for loc in target_locations if loc.strip()]
-    if not targets:
-        return True
-    loc_text = re.sub(r"\s+", " ", (job_location or "").strip().lower())
-    if not loc_text or "pan india" in loc_text or "anywhere" in loc_text:
-        return True
-    for target in targets:
-        aliases = _CITY_ALIASES.get(target, (target,))
-        if any(alias in loc_text for alias in aliases):
-            return True
-    return False
-
-
 def matches_query_filter(
     title: str,
     skills: tuple[str, ...],
     summary: str,
     queries: tuple[str, ...],
 ) -> str | None:
-    """Return the first configured keyword matching a curated feed card, or None if unrelated."""
-    active_queries = [q.strip() for q in queries if q.strip()]
-    if not active_queries:
-        return "Instahyre feed"
-
-    combined = " ".join([title or "", " ".join(skills), summary or ""]).lower()
-    combined_norm = re.sub(r"\s+", " ", combined).strip()
-    card_tokens = set(_tokenize(combined_norm))
-
-    for query in active_queries:
-        q_norm = re.sub(r"\s+", " ", query.lower()).strip()
-        if q_norm and q_norm in combined_norm:
-            return query
-
-        if "full stack" in q_norm or "fullstack" in q_norm:
-            if "fullstack" in card_tokens or "full-stack" in combined_norm or (
-                "full" in card_tokens and "stack" in card_tokens
-            ):
-                return query
-
-        all_tokens = _tokenize(q_norm)
-        distinctive = [tok for tok in all_tokens if tok not in _GENERIC_QUERY_TOKENS and len(tok) >= 2]
-        if distinctive:
-            if any(tok in card_tokens for tok in distinctive):
-                return query
-        elif all_tokens and all(tok in card_tokens for tok in all_tokens):
-            return query
-
-    return None
+    """Return the first configured keyword matching a curated Instahyre card, or None."""
+    return _matches_query_filter(title, skills, summary, queries, default_label="Instahyre feed")
 
 
 def _is_disabled_control(locator: Locator) -> bool:
