@@ -224,7 +224,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     <br>&bull; <b>Searches Naukri</b> for your exact desired roles, experience level, and preferred cities.
     <br>&bull; <b>Filters out external company links</b> — only applies to internal direct applications.
     <br>&bull; <b>Answers screening questions</b> (CTC, notice period, tech skills) automatically and attaches your resume.
-    <br>&bull; <b>Runs 100% silently in the background</b> every day via Windows Task Scheduler.
+    <br>&bull; <b>Runs 100% silently in the background</b> every day, if you switch that on.
   </div>
 
   <h2>Prerequisites</h2>
@@ -394,12 +394,11 @@ python -m venv .venv
   <p>The browser will search your jobs, filter external links, and test the questionnaires. <b>Zero applications are submitted in dry run mode.</b></p>
 
   <h2><span class="step-num">8</span> Enable the Daily Silent Background Service</h2>
-  <p>To let the bot apply for you automatically every single morning without lifting a finger:</p>
-  <pre><code>powershell -ExecutionPolicy Bypass -File .\scripts\register_task.ps1</code></pre>
+  <p>Open the app, go to <b>Automation</b> and switch on <b>Run every day</b>. It only checks jobs until you choose <b>Live apply</b> there.</p>
 
   <div class="callout-box tip">
     <b>You are all set!</b>
-    <br>&bull; Every day at <b>10:00 AM</b>, Windows runs the bot silently in the background.
+    <br>&bull; Every day at the time you chose, the app runs by itself in the background.
     <br>&bull; No command window flashes on your screen.
     <br>&bull; It applies up to <b>35 matching jobs per day</b> with human-like delays.
     <br>&bull; It tracks all applied jobs in <code>data/applied_jobs.json</code> so you never re-apply to the same position twice.

@@ -3,7 +3,7 @@ import {
   Send, Sparkles, Square, TrendingUp, Trophy, UserRound, Zap, type LucideIcon,
 } from "lucide-react";
 import { Fragment, useState, type ReactNode } from "react";
-import { api, type Activity, type Kpi, type Settings, type Stage } from "./api";
+import { api, type Activity, type Kpi, type Settings, type Stage, type Status } from "./api";
 import { ActivityChart, ClassicCard as Card, CompanyMark, Dialog, Empty, Field, JobTable, RangePicker, STAGES, Switch, Tag } from "./components";
 import { clock, dayAndTime, duration, greeting, plural, shortDate, todayLabel } from "./format";
 import { SearchLimits } from "./SearchLimits";
@@ -284,6 +284,11 @@ export function AddApplication({ onClose }: { onClose: () => void }) {
   );
 }
 
+function refreshHint({ ok, last_success }: Status["setup"]["refresh"]) {
+  if (ok === false) return "The last refresh failed";
+  return last_success ? `Last refreshed ${dayAndTime(last_success)}` : "Re-saves your headline on live runs";
+}
+
 const STATES = { idle: "Idle", running: "Running", stopping: "Stopping", login: "Waiting for login", checking: "Checking login" };
 
 export function AutomationControl() {
@@ -330,7 +335,7 @@ export function AutomationControl() {
       <div className="space-y-3">
         <Switch inverse label="Dry run" hint="Checks jobs without applying" disabled={!idle} checked={settings.dry_run} onChange={(dry_run) => change({ dry_run })} />
         <Switch inverse label="Headless browser" hint="Runs without showing a window" disabled={!idle} checked={settings.headless} onChange={(headless) => change({ headless })} />
-        <Switch inverse label="Refresh Naukri profile" hint="Re-saves your headline on live runs" disabled={!idle} checked={settings.enable_profile_refresh} onChange={(enable_profile_refresh) => change({ enable_profile_refresh })} />
+        <Switch inverse label="Refresh Naukri profile" hint={refreshHint(status.setup.refresh)} disabled={!idle} checked={settings.enable_profile_refresh} onChange={(enable_profile_refresh) => change({ enable_profile_refresh })} />
       </div>
 
       <div className="mt-3 border-t border-white/20 pt-3">

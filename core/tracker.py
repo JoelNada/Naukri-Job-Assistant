@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 import config
-from core.file_access import retry_if_busy
+from core.file_access import only_one_process, retry_if_busy
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +33,7 @@ APPLIED_STATUSES = {"applied", "already_applied_on_site"}
 USER_FIELDS = ("stage", "stages", "interview_at", "manual", "prep")
 MAX_DESCRIPTION = 4000
 MAX_RUN_HISTORY = 200
+SCORES_KEPT_DAYS = 60
 
 
 def effective_stage(record: dict) -> str | None:
@@ -53,9 +54,17 @@ def _synced(method: Callable) -> Callable:
     @wraps(method)
     def wrapper(self: "JobTracker", *args: Any, **kwargs: Any) -> Any:
         with self._lock:
-            if self._file_signature() != self._signature:
-                self._load()
-            return method(self, *args, **kwargs)
+            # Methods call each other, so only the outermost one takes the lock shared with other processes.
+            if self._depth:
+                return method(self, *args, **kwargs)
+            self._depth += 1
+            try:
+                with only_one_process(self.path.with_suffix(".lock")):
+                    if self._file_signature() != self._signature:
+                        self._load()
+                    return method(self, *args, **kwargs)
+            finally:
+                self._depth -= 1
 
     return wrapper
 
@@ -68,12 +77,13 @@ class JobTracker:
         self.data: dict = self._empty()
         self.revision = 0
         self._lock = threading.RLock()
+        self._depth = 0
         self._signature: tuple[int, int] | None = None
         self._load()
 
     @staticmethod
     def _empty() -> dict:
-        return {"runs": {}, "jobs": {}, "history": [], "session": {}, "open": {}}
+        return {"runs": {}, "jobs": {}, "history": [], "session": {}, "open": {}, "scores": {}, "refresh": {}}
 
     def _file_signature(self) -> tuple[int, int] | None:
         try:
@@ -395,6 +405,35 @@ class JobTracker:
     def set_session(self, logged_in: bool) -> None:
         self.data["session"] = {"logged_in": logged_in, "checked_at": datetime.now().isoformat(timespec="seconds")}
         self.save()
+
+    # Resume matches are remembered, so a job is opened and scored once, not on every run.
+    @_synced
+    def save_scores(self, key: str, scores: dict[str, tuple[int, str]]) -> None:
+        """Remember how well jobs match. `key` stands for the resume they were compared with."""
+        today = date.today()
+        oldest = date.fromordinal(today.toordinal() - SCORES_KEPT_DAYS).isoformat()
+        kept = {job_id: item for job_id, item in self.data["scores"].items() if item.get("day", "") >= oldest}
+        for job_id, (score, reason) in scores.items():
+            kept[str(job_id)] = {"key": key, "score": score, "reason": reason, "day": today.isoformat()}
+        self.data["scores"] = kept
+        self.save()
+
+    @_synced
+    def get_score(self, key: str, job_id: str) -> tuple[int, str] | None:
+        item = self.data["scores"].get(str(job_id))
+        return (item["score"], item["reason"]) if item and item.get("key") == key else None
+
+    @_synced
+    def set_refresh(self, worked: bool) -> None:
+        """Remember whether the last Naukri profile refresh worked, and when one last did."""
+        now = datetime.now().isoformat(timespec="seconds")
+        last = now if worked else self.data["refresh"].get("last_success")
+        self.data["refresh"] = {"ok": worked, "at": now, "last_success": last}
+        self.save()
+
+    @_synced
+    def get_refresh(self) -> dict:
+        return dict(self.data["refresh"])
 
     @_synced
     def get_session(self) -> dict:

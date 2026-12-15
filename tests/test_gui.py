@@ -44,7 +44,7 @@ class AppTestCase(unittest.TestCase):
         self.enterContext(patch.object(config, "apply_user_config", apply_without_delays))
         self.mocks = {
             name: self.enterContext(patch.object(runner, name))
-            for name in ("open_browser", "verify_session", "refresh_profile", "collect_jobs", "safe_apply_to_job", "launch_login_browser")
+            for name in ("open_browser", "verify_session", "refresh_profile", "collect_jobs", "check_job", "safe_apply_to_job")
         }
         browser = self.mocks["open_browser"].return_value
         browser.__enter__.return_value = (None, None)
@@ -123,24 +123,30 @@ class TestRuns(AppTestCase):
         self.assertEqual(self.mocks["safe_apply_to_job"].call_count, runner.BLOCKED_STREAK_LIMIT)
         self.assertEqual(self.call("get_status")["message"], runner.BLOCKED_RUN_MESSAGE)
 
-    def test_login_is_checked_once_the_window_closes(self) -> None:
-        login = self.mocks["launch_login_browser"].return_value
-        login.poll.return_value = None
+    def login_page(self) -> Mock:
+        # Google's own address mentions Naukri, but it is not a finished login.
+        page = Mock(url="https://accounts.google.com/signin?continue=https://www.naukri.com/")
+        page.wait_for_timeout.side_effect = lambda ms: time.sleep(ms / 20_000)
+        self.mocks["open_browser"].return_value.__enter__.return_value = (None, page)
+        return page
+
+    def test_login_is_checked_once_it_is_finished(self) -> None:
+        page = self.login_page()
         self.call("open_login")
         self.assertEqual(self.call("get_status")["state"], "login")
         self.assertFalse(self.api.start_run(True)["ok"], "only one task at a time")
         self.assertFalse(self.api.open_login()["ok"])
-        self.mocks["launch_login_browser"].assert_called_once()
-        login.poll.return_value = 0
+        self.mocks["open_browser"].assert_called_once()
+        page.url = "https://www.naukri.com/mnjuser/homepage"
         self.wait_idle()
         self.assertTrue(self.call("get_status")["setup"]["session"]["logged_in"])
 
     def test_waiting_for_login_can_be_stopped(self) -> None:
-        self.mocks["launch_login_browser"].return_value.poll.return_value = None
+        self.login_page()
         self.call("open_login")
         self.call("stop_run")
         self.wait_idle()
-        self.mocks["open_browser"].assert_not_called()
+        self.mocks["verify_session"].assert_not_called()
 
 
 class TestJobs(AppTestCase):
@@ -373,8 +379,8 @@ class TestInterface(AppTestCase):
         expect(self.page.get_by_role("button", name="Show me")).to_be_focused()
         self.click("Show me")
         tour = self.page.get_by_role("dialog")
-        for step in range(1, 7):
-            expect(tour.get_by_text(f"{step} of 6")).to_be_visible()
+        for step in range(1, 9):
+            expect(tour.get_by_text(f"{step} of 8")).to_be_visible()
             self.page.wait_for_timeout(700)
             # The highlight must sit on a real section, and the top bar must stay in place.
             light, card = (self.page.locator(name).bounding_box() for name in (".tour-light", ".tour-card"))
@@ -382,7 +388,7 @@ class TestInterface(AppTestCase):
             self.assertEqual(self.page.locator("header").first.bounding_box()["y"], 0, step)
             self.assertGreaterEqual(card["x"], 0)
             self.assertLessEqual(card["y"] + card["height"], 940)
-            self.click("Next" if step < 6 else "Done")
+            self.click("Next" if step < 8 else "Done")
         expect(tour).to_have_count(0)
         expect(self.page.get_by_role("heading", name="Automation control")).to_be_visible()
         self.page.wait_for_timeout(300)

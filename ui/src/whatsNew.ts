@@ -18,6 +18,25 @@ interface Release {
 /** Newest first. Add an entry for each release that changes something users will notice. */
 export const RELEASES: Release[] = [
   {
+    version: "2.1.0",
+    summary: "Your daily applications now go to the jobs that match you best, the app uses your Gemini key more carefully, and it can run by itself every day.",
+    steps: [
+      {
+        page: "dashboard",
+        target: "search",
+        title: "Best matches first",
+        before: "Applied to jobs in the order Naukri listed them, and checked low matches again on every run.",
+        now: "Jobs are put in order first, so your daily limit goes to the best ones. Scores are remembered until your resume changes.",
+      },
+      {
+        page: "automation",
+        target: "daily",
+        title: "Run every day by itself",
+        now: "Choose a time here. It works while the app is closed, and only checks jobs unless you allow live applying.",
+      },
+    ],
+  },
+  {
     version: "2.0.0",
     summary: "The app has a new look, and everything you need to run it is now on one page. Your settings and job history came with you.",
     steps: [

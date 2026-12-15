@@ -1,4 +1,14 @@
 pywebview>=6.2
+pywebview[qt]>=6.2 ; sys_platform == "linux"
+# Qt 6.8 and newer need a newer system than most ARM Chromebooks have.
+pyqt6>=6.8 ; sys_platform == "linux" and platform_machine != "aarch64"
+pyqt6-qt6>=6.8 ; sys_platform == "linux" and platform_machine != "aarch64"
+pyqt6-webengine>=6.8 ; sys_platform == "linux" and platform_machine != "aarch64"
+pyqt6-webengine-qt6>=6.8 ; sys_platform == "linux" and platform_machine != "aarch64"
+pyqt6<6.8 ; sys_platform == "linux" and platform_machine == "aarch64"
+pyqt6-qt6<6.8 ; sys_platform == "linux" and platform_machine == "aarch64"
+pyqt6-webengine<6.8 ; sys_platform == "linux" and platform_machine == "aarch64"
+pyqt6-webengine-qt6<6.8 ; sys_platform == "linux" and platform_machine == "aarch64"
 playwright>=1.50.0
 python-dotenv>=1.0.1
 google-genai>=1.0.0

@@ -43,5 +43,9 @@ Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "
 Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
+[UninstallRun]
+; Remove the daily run, if the user switched it on (core/schedule.py uses the same name).
+Filename: "{sys}\schtasks.exe"; Parameters: "/delete /tn ""Naukri Job Assistant daily run"" /f"; Flags: runhidden; RunOnceId: "DailyRun"
+
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent

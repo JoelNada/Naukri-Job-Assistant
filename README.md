@@ -20,7 +20,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/readme/chips-dark.svg">
-    <img src="docs/readme/chips-light.svg" alt="Windows 10 and 11, Python 3.13, React and Tailwind, Google Gemini, dry run first, no passwords stored" height="40">
+    <img src="docs/readme/chips-light.svg" alt="Windows 10 and 11, ChromeOS, Python 3.13, React and Tailwind, Google Gemini, dry run first, no passwords stored" height="40">
   </picture>
 </p>
 
@@ -31,6 +31,12 @@
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="docs/readme/download-dark.svg">
       <img src="docs/readme/download-light.svg" alt="Download for Windows" width="320">
+    </picture>
+  </a>
+  <a href="#install-on-a-chromebook">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/readme/download-chromeos-dark.svg">
+      <img src="docs/readme/download-chromeos-light.svg" alt="Download for ChromeOS" width="320">
     </picture>
   </a>
   <br>
@@ -51,7 +57,7 @@
 
 ## <img src="docs/readme/step-1.svg" height="26" align="top"> Install
 
-> **You need:** Windows 10 or 11 · Google Chrome or Microsoft Edge · a free [Gemini API key](https://aistudio.google.com/apikey)
+> **You need:** Windows 10 or 11 with Google Chrome or Microsoft Edge, or a [Chromebook](#install-on-a-chromebook) · a free [Gemini API key](https://aistudio.google.com/apikey)
 
 1. **Download** [`NaukriJobAssistant_Setup.exe`](https://github.com/JoelNada/Naukri-Job-Assistant/releases/latest/download/NaukriJobAssistant_Setup.exe) from the latest release.
 2. **Run it.** The installer needs no admin rights. If Windows shows *"Windows protected your PC"*, click **More info**, then **Run anyway**. This appears because the installer is not code-signed yet.
@@ -61,6 +67,19 @@
 6. **Switch to Live apply** when you are happy. The app asks you to confirm and never applies to more jobs a day than your daily limit (35 by default).
 
 The app tells you when a new version is out. Installing it over the old one keeps your settings and history.
+
+**Run it every day by itself.** On the **Automation** page, switch on **Run every day** and pick a time. It works while the app is closed, as long as the computer is on and you are signed in. It only checks jobs until you choose **Live apply** there.
+
+### Install on a Chromebook
+
+1. Turn on Linux: **Settings › About ChromeOS › Linux development environment › Set up**. A school or work Chromebook may not allow this.
+2. Open the **Terminal** app, choose **Penguin**, paste this and press Enter. It picks the right file for your Chromebook and also installs the Chromium browser the app uses.
+   ```bash
+   cd ~ && sudo apt update && curl -fLO "https://github.com/JoelNada/Naukri-Job-Assistant/releases/latest/download/naukri-job-assistant_$(dpkg --print-architecture).deb" && sudo apt install -y "./naukri-job-assistant_$(dpkg --print-architecture).deb"
+   ```
+3. Open **Naukri Job Assistant** from your app list, then continue from step 3 above.
+
+To update, run the same command again. A daily run works only while Linux is running on the Chromebook.
 
 <p align="center">
   <picture>
@@ -212,7 +231,7 @@ Press **Stop** at any time: the app stops in the middle of the current job, safe
 
 ## <img src="docs/readme/step-6.svg" height="26" align="top"> Where your data lives
 
-Everything the app saves (settings, application history, logs and the browser profile with your Naukri session) is in `%LOCALAPPDATA%\NaukriJobAssistant` on your PC. Uninstalling the app keeps it, so updates never lose your history. Secrets (Gemini key, email password) are in Windows Credential Manager, never in these files. Nothing is sent anywhere except to Naukri and, for answers, to Google Gemini with your own key.
+Everything the app saves (settings, application history, logs and the browser profile with your Naukri session) is in `%LOCALAPPDATA%\NaukriJobAssistant` on your PC, or in `~/.naukri_job_assistant` on a Chromebook. Uninstalling the app keeps it, so updates never lose your history. Secrets (Gemini key, email password) are in Windows Credential Manager, or the Linux keyring on a Chromebook, never in these files. Nothing is sent anywhere except to Naukri and, for answers, to Google Gemini with your own key.
 
 To try the app without touching your real data, set `NAUKRI_DATA_DIR` to another folder before starting it.
 
@@ -229,7 +248,7 @@ To try the app without touching your real data, set `NAUKRI_DATA_DIR` to another
 | --- | --- |
 | Windows says *"Windows protected your PC"* | Click **More info**, then **Run anyway**. The installer is not code-signed yet. |
 | **Naukri session** shows signed out | Click the row and sign in again in the window that opens. Naukri ends sessions after a while. |
-| Many jobs in **Action required** saying the Gemini limit was reached | Your free Gemini quota ran out for the day. Apply to them with **Apply on Naukri**, or wait: they are tried again on the next run. |
+| Many jobs in **Action required** saying the Gemini limit was reached | Your free Gemini quota ran out for the day. The app waits out the shorter per-minute limit by itself. Apply to them with **Apply on Naukri**, or wait: they are tried again on the next run. |
 | A job was skipped for "missing details" | Fill in salary, notice period or location in **Settings** so the app can answer honestly. |
 | A job says **Not confirmed** | Naukri did not show its success message. Check the job on Naukri. It still counts towards your daily limit. |
 | The window opens blank | When running from source, build the interface first (`npm --prefix ui run build`). |
@@ -290,18 +309,21 @@ GitHub also checks types, lint, test coverage, known vulnerabilities and leaked 
 ├── ui/                      # Interface (React, TypeScript, Tailwind), built into one HTML file
 ├── core/
 │   ├── browser.py           # Starts Chrome or Edge, the sign-in window and session checks
-│   ├── runner.py            # One run: search, apply, record, summarise
+│   ├── runner.py            # One run: search, match, apply to the best first, record, summarise
+│   ├── background.py        # One run without the window, for the daily schedule and main.py
+│   ├── schedule.py          # Switches the daily run on and off in Windows or Linux
+│   ├── ai.py                # Every Gemini request: pacing, waiting and limits
 │   ├── job_scraper.py       # Naukri search pages and removing duplicate jobs
 │   ├── resume_matcher.py    # Scores how well a job matches your resume
 │   ├── applier.py           # Direct Apply and the questions drawer
-│   ├── questionnaire.py     # Resume text and the Gemini question solver (with limit detection)
+│   ├── questionnaire.py     # Resume text and the Gemini question solver
 │   ├── interview_prep.py    # AI interview preparation kits
 │   ├── profile_refresher.py # Keeps your Naukri profile fresh
 │   ├── tracker.py           # Application history, stages and the daily cap
 │   ├── insights.py          # Dashboard and analytics figures
 │   ├── job_export.py        # Status labels and CSV export
 │   ├── settings_form.py     # Checks the settings form
-│   ├── secret_store.py      # Windows Credential Manager
+│   ├── secret_store.py      # Windows Credential Manager or the Linux keyring
 │   ├── file_access.py       # Retries reading and saving files another program has open
 │   ├── stopping.py          # Lets Stop interrupt a run in the middle of a job
 │   ├── notifier.py          # Email summaries
@@ -311,7 +333,8 @@ GitHub also checks types, lint, test coverage, known vulnerabilities and leaked 
 ├── scripts/                 # Installer build, icons, README pictures and screenshots
 ├── tests/                   # Automated tests with invented data and mock pages
 ├── build_exe.spec           # PyInstaller packaging
-└── installer.iss            # Windows installer (Inno Setup 6)
+├── installer.iss            # Windows installer (Inno Setup 6)
+└── scripts/build_deb.sh     # ChromeOS and Linux package
 ```
 
 </details>
@@ -341,14 +364,24 @@ GitHub also checks types, lint, test coverage, known vulnerabilities and leaked 
 </details>
 
 <details>
+<summary><b>Build the ChromeOS and Linux package</b></summary>
+
+On Ubuntu 22.04 or Debian 12, after building the interface and installing `requirements-dev.txt`, run `bash scripts/build_deb.sh`. The package is saved in `dist_installer/`.
+
+</details>
+
+<details>
 <summary><b>Release a new version</b></summary>
 
 The app checks this repository's latest GitHub release when it opens and every six hours. People are told only when a release is newer than their version. Pushing code alone tells no one.
 
 1. Change the number in `VERSION`, for example to `2.1.0`.
 2. Describe what changed in `ui/src/whatsNew.ts`. People see this as a short tour after they update.
-3. Build the installer as above.
-4. Create a GitHub release with the tag `v2.1.0`, short notes, and `NaukriJobAssistant_Setup.exe` attached under exactly that name. The **Download for Windows** button at the top of this page always points to that file in the latest release.
+3. Merge that into `main`, then push a tag with the same number:
+   ```bash
+   git tag v2.1.0 && git push origin v2.1.0
+   ```
+   GitHub then tests the app, builds the Windows and ChromeOS installers, tries installing them, and publishes the release with the files the download buttons point to. If any step fails, nothing is published.
 
 </details>
 

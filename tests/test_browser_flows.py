@@ -10,7 +10,7 @@ from playwright.sync_api import sync_playwright
 
 import config
 import main
-from core import applier, browser, job_scraper, profile_refresher
+from core import applier, background, browser, job_scraper, profile_refresher, runner
 from core.applier import ApplyOutcome, _is_save_apply_success, safe_apply_to_job
 from core.browser import SessionExpiredError, SiteBlockedError
 from core.job_scraper import JobListing
@@ -235,15 +235,15 @@ class TestCommandLineRun(unittest.TestCase):
         config.APPLIED_JOBS_FILE.unlink(missing_ok=True)
         jobs = [JobListing(str(i), "Dev", "Acme", "", "", "https://www.naukri.com/x", "q") for i in range(len(statuses))]
         with (
-            patch.object(main, "open_browser") as opened,
+            patch.object(runner, "open_browser") as opened,
+            patch.object(background, "has_saved_profile", return_value=True),
             patch.object(main, "has_saved_profile", return_value=True),
-            patch.object(main, "verify_session", return_value=True),
-            patch.object(main, "refresh_profile"),
-            patch.object(main, "collect_jobs", return_value=jobs),
-            patch.object(main, "safe_apply_to_job", side_effect=[ApplyOutcome(s) for s in statuses]) as apply,
-            patch.object(main.time, "sleep"),
+            patch.object(runner, "verify_session", return_value=True),
+            patch.object(runner, "refresh_profile"),
+            patch.object(runner, "collect_jobs", return_value=jobs),
+            patch.object(runner, "safe_apply_to_job", side_effect=[ApplyOutcome(s) for s in statuses]) as apply,
             patch.object(main, "setup_logging"),
-            patch.object(config, "DAILY_CAP", 2),
+            patch.multiple(config, DAILY_CAP=2, MIN_DELAY_SECONDS=0, MAX_DELAY_SECONDS=0, RESUME_MATCH_FILTER_ENABLED=False, SEARCH_QUERIES=["Dev"]),
         ):
             opened.return_value.__enter__.return_value = (None, None)
             opened.return_value.__exit__.return_value = False
@@ -260,7 +260,7 @@ class TestCommandLineRun(unittest.TestCase):
     def test_dry_run_unless_live_is_requested(self) -> None:
         with patch.object(config, "DRY_RUN", True):
             self.run_main(["dry_run"])
-            self.assertEqual(JobTracker().data["runs"], {})
+            self.assertEqual(JobTracker().remaining_daily_quota(2), 2)
 
 
 if __name__ == "__main__":

@@ -18,10 +18,21 @@ create table public.profiles (
   willing_to_relocate text not null default '' check (length(willing_to_relocate) <= 50),
   skills text not null default '' check (length(skills) <= 2000),
   additional_notes text not null default '' check (length(additional_notes) <= 2000),
-  plan text not null default 'free' check (plan in ('free', 'pro')),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+-- What each user pays for. Kept apart from the profile because users may only read it: there is no policy
+-- that lets them add, change or delete a row, so only the service can.
+create table public.subscriptions (
+  user_id uuid primary key references auth.users (id) on delete cascade,
+  plan text not null default 'free' check (plan in ('free', 'pro')),
+  updated_at timestamptz not null default now()
+);
+alter table public.subscriptions enable row level security;
+alter table public.subscriptions force row level security;
+revoke insert, update, delete, truncate on public.subscriptions from anon, authenticated;
+create policy own_row_select on public.subscriptions for select to authenticated using ((select auth.uid()) = user_id);
 
 create table public.search_settings (
   user_id uuid primary key references auth.users (id) on delete cascade,
@@ -101,23 +112,13 @@ begin
   end loop;
 end $$;
 
--- A user may not change their own plan. (A column revoke is not enough: Supabase grants whole tables.)
-create function public.keep_plan() returns trigger language plpgsql set search_path = '' as $$
-begin
-  if new.plan is distinct from old.plan and current_user in ('authenticated', 'anon') then
-    raise exception 'The plan can only be changed by the service';
-  end if;
-  return new;
-end $$;
-create trigger profiles_keep_plan before update on public.profiles
-  for each row execute function public.keep_plan();
-
--- Create the profile and settings rows when someone signs up.
+-- Create the profile, settings and free plan rows when someone signs up.
 create function public.handle_new_user() returns trigger
 language plpgsql security definer set search_path = '' as $$
 begin
   insert into public.profiles (user_id) values (new.id);
   insert into public.search_settings (user_id) values (new.id);
+  insert into public.subscriptions (user_id) values (new.id);
   return new;
 end $$;
 create trigger on_auth_user_created after insert on auth.users

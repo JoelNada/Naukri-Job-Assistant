@@ -60,6 +60,9 @@ Check everything CI checks:
 
 - `gui_app.py`: the window and the `Api` class the interface calls.
 - `core/runner.py`: one run from start to finish; `core/stopping.py`: lets Stop act mid-job.
+- `core/background.py`: one run without the window (daily run, `main.py`); `core/schedule.py`: switches
+  the daily run on and off in Windows or Linux.
+- `core/ai.py`: the only place that sends Gemini requests; it paces them and waits out short limits.
 - `core/job_scraper.py` (search), `core/resume_matcher.py` (match score), `core/questionnaire.py`
   (answers), `core/applier.py` (opening a job, filling and submitting).
 - `core/tracker.py`: job history in `applied_jobs.json`. Each application is written down before
@@ -71,6 +74,7 @@ Check everything CI checks:
 
 - An answer the user has not confirmed is never sent: personal facts come only from the profile,
   numbers must be exactly one number, every ticked option must exist, otherwise the job is skipped.
+- A daily run is a dry run unless the user chose live applying for the schedule itself.
 - "Applied" counts only when Naukri confirms it; anything else is "Not confirmed" and still counts
   towards the daily limit.
 - Secrets go to Windows Credential Manager, never to files or logs.

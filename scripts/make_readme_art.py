@@ -82,7 +82,7 @@ def hero(theme: str) -> str:
 """
 
 
-CHIPS = ["Windows 10 and 11", "Python 3.13", "React + Tailwind", "Google Gemini", "Dry run first", "No passwords stored"]
+CHIPS = ["Windows 10 and 11", "ChromeOS", "Python 3.13", "React + Tailwind", "Google Gemini", "Dry run first", "No passwords stored"]
 
 
 def chips(theme: str) -> str:
@@ -107,17 +107,17 @@ def divider(theme: str) -> str:
 """
 
 
-def download_button(theme: str) -> str:
-    """The big Download for Windows button at the top of the README."""
+def download_button(theme: str, system: str, note: str) -> str:
+    """A big download button at the top of the README."""
     ring = DEEP if theme == "light" else MARIGOLD
     return f"""<svg xmlns="http://www.w3.org/2000/svg" width="360" height="72" viewBox="0 0 360 72">
-<title>Download for Windows</title>
+<title>Download for {system}</title>
 <rect x="1" y="1" width="358" height="70" rx="22" fill="{MARIGOLD}" stroke="{ring}" stroke-opacity="0.25" stroke-width="2"/>
 <g transform="translate(26 20)" fill="none" stroke="{DEEP}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
   <path d="M16 3v20M8 15l8 8 8-8M4 29h24"/>
 </g>
-<text x="72" y="34" font-family="{FONT}" font-size="21" font-weight="800" fill="{DEEP}">Download for Windows</text>
-<text x="72" y="54" font-family="{FONT}" font-size="13.5" font-weight="600" fill="{MARIGOLD_INK}">Free installer · Windows 10 and 11</text>
+<text x="72" y="34" font-family="{FONT}" font-size="21" font-weight="800" fill="{DEEP}">Download for {system}</text>
+<text x="72" y="54" font-family="{FONT}" font-size="13.5" font-weight="600" fill="{MARIGOLD_INK}">{note}</text>
 </svg>
 """
 
@@ -159,7 +159,8 @@ def main() -> None:
         files[f"hero-{theme}.svg"] = hero(theme)
         files[f"chips-{theme}.svg"] = chips(theme)
         files[f"divider-{theme}.svg"] = divider(theme)
-        files[f"download-{theme}.svg"] = download_button(theme)
+        files[f"download-{theme}.svg"] = download_button(theme, "Windows", "Free installer · Windows 10 and 11")
+        files[f"download-chromeos-{theme}.svg"] = download_button(theme, "ChromeOS", "Free · Intel, AMD and ARM Chromebooks")
     for n in range(1, 11):
         files[f"step-{n}.svg"] = marker(n)
     for name, (fill, ink, body) in ICONS.items():
