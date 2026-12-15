@@ -17,6 +17,7 @@ from core.browser import (
     ProfileInUseError,
     SessionExpiredError,
     SiteBlockedError,
+    is_login_page_url,
     launch_login_browser,
     open_browser,
     verify_session,
@@ -83,19 +84,27 @@ class AutomationRunner:
             logger.debug("The run will stop after the current page load: %s", exc)
 
     def open_login(self) -> None:
-        """Open the login window and, once the user closes it, check that the login worked."""
+        """Open the login window and automatically close it once login succeeds."""
         self._require_idle()
-        process = launch_login_browser()
 
-        def wait_then_check() -> None:
-            # Stop ends the wait too, in case the browser keeps running after its window is closed.
-            while process.poll() is None:
-                if self.stop_event.wait(0.5):
-                    return
-            self.state = "checking"
-            self._check_login()
+        def login_and_verify() -> None:
+            with open_browser(headless=False) as (_context, page):
+                page.goto(config.NAUKRI_LOGIN_URL, wait_until="domcontentloaded")
+                while not self.stop_event.is_set():
+                    if page.is_closed():
+                        break
+                    url = (page.url or "").lower()
+                    if "naukri.com" in url and not is_login_page_url(url):
+                        self.state = "checking"
+                        self._verify(page)
+                        return
+                    if self.stop_event.wait(0.5):
+                        return
+            if not self.stop_event.is_set():
+                self.state = "checking"
+                self._check_login()
 
-        self._launch("login", wait_then_check)
+        self._launch("login", login_and_verify)
 
     def check_login(self) -> None:
         self._launch("checking", self._check_login)
