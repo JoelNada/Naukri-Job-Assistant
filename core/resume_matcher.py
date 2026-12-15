@@ -39,7 +39,7 @@ KEY_SKILLS_PREFIX = "Key Skills: "
 def _extract_key_skills(page: Page) -> list[str]:
     """Return the skill tags Naukri shows under a job's description."""
     try:
-        texts = page.locator("[class*='key-skill'] a, [class*='key-skill'] a span").all_inner_texts()
+        texts = page.locator("[class*='key-skill'] a").all_inner_texts()
     except Exception as exc:
         logger.debug("Could not read key skills: %s", exc)
         return []
@@ -56,7 +56,6 @@ def extract_job_description_from_page(page: Page, max_chars: int = 4000) -> str:
 def _extract_description(page: Page) -> str:
     selectors = [
         "[class*='JDC__dang-inner-html']",
-        ".styles_JDC__dang-inner-html__h0K4t",
         "section[class*='job-desc']",
         ".job-desc",
         "[class*='job-desc']",

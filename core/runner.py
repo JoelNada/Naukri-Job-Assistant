@@ -23,17 +23,20 @@ from core.browser import (
     SiteBlockedError,
     is_login_page_url,
     is_naukri_url,
+    launch_login_browser,
     open_browser,
     verify_session,
 )
 from core.job_export import status_label
 from core.job_scraper import JobListing, collect_jobs
 from core.notifier import build_skipped_external_sections, send_summary_notification
+from core.portals.base import DEFAULT_PORTAL_ID, JobPortal, SearchConfig
+from core.portals.registry import get_portal, is_implemented_portal, portal_display_name
 from core.profile_refresher import refresh_profile
 from core.questionnaire import QuestionnaireSolver, build_candidate_context, extract_resume_text
 from core.resume_matcher import BATCH_SIZE, quick_score, score_jobs, score_key
 from core.stopping import STOP, RunStopped, check_stop, pause
-from core.tracker import CAP_STATUSES, JobTracker
+from core.tracker import CAP_STATUSES, JobTracker, record_platform
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +47,29 @@ CHECK_DELAY = (3.0, 6.0)
 # How many jobs to check for each application the run may send, and the fewest to check at all.
 CHECKS_PER_APPLICATION = 3
 FEWEST_CHECKS = 30
+
+
+def _not_logged_in_message(portal: JobPortal) -> str:
+    if portal.capabilities.id == DEFAULT_PORTAL_ID:
+        return NOT_LOGGED_IN
+    return f"You are not logged in to {portal.capabilities.display_name}. Log in, close the login window, then start again."
+
+
+def _enabled_portals() -> list[JobPortal]:
+    """Return implemented portals enabled in config (always falling back to Naukri)."""
+    chosen = [pid for pid in config.ENABLED_PORTALS if is_implemented_portal(pid)]
+    return [get_portal(pid) for pid in chosen] if chosen else [get_portal(DEFAULT_PORTAL_ID)]
+
+
+def _portal_limits(portal: JobPortal, *, default_refresh: bool | None = None) -> dict[str, Any]:
+    cap = portal.capabilities
+    return config.get_portal_limits(
+        cap.id,
+        default_cap=cap.default_daily_cap,
+        default_delay=cap.default_delay_range,
+        supports_refresh=cap.supports_profile_refresh,
+        default_refresh=default_refresh,
+    )
 
 
 @dataclass(frozen=True)
@@ -74,15 +100,23 @@ class AutomationRunner:
         self._blocked_streak = 0
         self._summary: threading.Thread | None = None
         self._started = ""
+        self._portals_run: list[str] = [DEFAULT_PORTAL_ID]
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
 
     # ── Control ───────────────────────────────────────────────────────────────
     def start(self, dry_run: bool) -> None:
-        if not config.SEARCH_QUERIES:
+        portals = _enabled_portals()
+        if any(p.capabilities.discovery_mode != "feed" for p in portals) and not config.SEARCH_QUERIES:
             raise ValueError("Add at least one job keyword under Search & limits first.")
-        if not dry_run and self.tracker.remaining_daily_quota(config.DAILY_CAP) <= 0:
-            raise ValueError(f"You have reached today's limit of {config.DAILY_CAP} applications.")
+        if not dry_run:
+            total_cap = sum(_portal_limits(p)["daily_cap"] for p in portals)
+            total_remaining = sum(
+                self.tracker.remaining_daily_quota(_portal_limits(p)["daily_cap"], platform=p.capabilities.id)
+                for p in portals
+            )
+            if total_remaining <= 0:
+                raise ValueError(f"You have reached today's limit of {total_cap} applications.")
         self._launch("running", lambda: self._run(dry_run))
 
     def stop(self) -> None:
@@ -107,31 +141,50 @@ class AutomationRunner:
         except (AttributeError, RuntimeError) as exc:
             logger.debug("The run will stop after the current page load: %s", exc)
 
-    def open_login(self) -> None:
-        """Open the login window and automatically close it once login succeeds."""
+    def open_login(self, portal_id: str = DEFAULT_PORTAL_ID) -> None:
+        """Open the login window for one portal and automatically verify once sign-in finishes."""
+        portal = get_portal(portal_id)
         self._require_idle()
 
         def login_and_verify() -> None:
+            if portal.capabilities.login_mode == "plain_browser":
+                proc = launch_login_browser(portal.capabilities.login_url)
+                while proc.poll() is None:
+                    if self.stop_event.wait(0.25):
+                        proc.terminate()
+                        return
+                if not self.stop_event.is_set():
+                    self.state = "checking"
+                    self._check_login(portal)
+                return
+
             with open_browser(headless=False) as (_context, page):
-                page.goto(config.NAUKRI_LOGIN_URL, wait_until="domcontentloaded")
+                page.goto(portal.capabilities.login_url, wait_until="domcontentloaded")
                 while not self.stop_event.is_set():
                     try:
                         # Waiting through the page is what lets Playwright notice that its address changed.
                         page.wait_for_timeout(500)
                     except PlaywrightError:
                         break  # the user closed the window
-                    if is_naukri_url(page.url) and not is_login_page_url(page.url):
+                    if self._is_portal_logged_in_url(portal, page.url):
                         self.state = "checking"
-                        self._verify(page)
+                        self._verify(page, portal)
                         return
             if not self.stop_event.is_set():
                 self.state = "checking"
-                self._check_login()
+                self._check_login(portal)
 
         self._launch("login", login_and_verify)
 
-    def check_login(self) -> None:
-        self._launch("checking", self._check_login)
+    def check_login(self, portal_id: str = DEFAULT_PORTAL_ID) -> None:
+        portal = get_portal(portal_id)
+        self._launch("checking", lambda: self._check_login(portal))
+
+    @staticmethod
+    def _is_portal_logged_in_url(portal: JobPortal, url: str) -> bool:
+        if portal.capabilities.id == DEFAULT_PORTAL_ID:
+            return is_naukri_url(url) and not is_login_page_url(url)
+        return portal.is_portal_url(url) and not portal.is_login_url(url)
 
     def note(self, kind: str, text: str) -> None:
         """Add a line to Live activity. Kinds: info, success, skip, error."""
@@ -174,16 +227,18 @@ class AutomationRunner:
         self.message = message
         self.note("error", message)
 
-    def _check_login(self) -> None:
+    def _check_login(self, portal: JobPortal | None = None) -> None:
+        target = portal or get_portal(DEFAULT_PORTAL_ID)
         with open_browser(headless=False) as (_context, page):
-            self._verify(page)
+            self._verify(page, target)
 
-    def _verify(self, page: Any) -> None:
-        logged_in = verify_session(page)
-        self.tracker.set_session(logged_in)
+    def _verify(self, page: Any, portal: JobPortal | None = None) -> None:
+        target = portal or get_portal(DEFAULT_PORTAL_ID)
+        logged_in = verify_session(page) if target.capabilities.id == DEFAULT_PORTAL_ID else target.verify_session(page)
+        self.tracker.set_session(logged_in, platform=target.capabilities.id)
         if not logged_in:
-            raise SessionExpiredError(NOT_LOGGED_IN)
-        self.note("success", "Connected to Naukri")
+            raise SessionExpiredError(_not_logged_in_message(target))
+        self.note("success", f"Connected to {target.capabilities.display_name}")
 
     # ── The run ───────────────────────────────────────────────────────────────
     def run_here(self, dry_run: bool, *, limit: int | None = None, headless: bool | None = None, refresh: bool | None = None) -> None:
@@ -203,9 +258,10 @@ class AutomationRunner:
         self.counts = Counter()
         self.scanned = 0
         self._started = datetime.now().isoformat(timespec="seconds")
+        self._portals_run = [p.capabilities.id for p in _enabled_portals()]
         status = "failed"
         self.note("info", f"Run started ({'dry run' if dry_run else 'live apply'})")
-        logger.info("=== Run started (dry_run=%s) ===", dry_run)
+        logger.info("=== Run started (dry_run=%s, portals=%s) ===", dry_run, self._portals_run)
         self._processed = []
         self._blocked_streak = 0
         GATE.reset()
@@ -219,7 +275,8 @@ class AutomationRunner:
             )
             status = "stopped" if self.stop_event.is_set() else "completed"
         except SessionExpiredError:
-            self.tracker.set_session(False)
+            if len(self._portals_run) == 1:
+                self.tracker.set_session(False, platform=self._portals_run[0])
             raise
         except (Exception, RunStopped) as exc:
             # Stopping closes the page, so whatever the run was waiting for fails.
@@ -246,12 +303,12 @@ class AutomationRunner:
             "dry_run": self.dry_run,
             "scanned": self.scanned,
             "counts": dict(self.counts),
+            "portals": list(self._portals_run),
         }
 
     def _search_and_apply(self, dry_run: bool, *, limit: int | None, headless: bool, refresh: bool) -> None:
-        run_limit = config.DAILY_CAP if dry_run else self.tracker.remaining_daily_quota(config.DAILY_CAP)
-        if limit is not None:
-            run_limit = min(run_limit, limit)
+        portals = _enabled_portals()
+        search_cfg = SearchConfig.from_config()
         resume_text = extract_resume_text(config.RESUME_PATH) or build_candidate_context("")
         match_filter = config.RESUME_MATCH_FILTER_ENABLED
         if match_filter and not resume_text.strip():
@@ -264,42 +321,138 @@ class AutomationRunner:
             self.tracker.recover_interrupted()
             self.tracker.begin_run(self._progress())
             self._page = page
-            check_stop()
-            self._verify(page)
-            if refresh:
-                self._refresh_profile(page, dry_run)
+            remaining_override = limit
+            multi = len(portals) > 1
+            for portal in portals:
+                check_stop()
+                limits = _portal_limits(portal, default_refresh=refresh)
+                pid = portal.capabilities.id
+                portal_limit = limits["daily_cap"] if dry_run else self.tracker.remaining_daily_quota(limits["daily_cap"], platform=pid)
+                if remaining_override is not None:
+                    portal_limit = min(portal_limit, remaining_override)
+                if portal_limit <= 0:
+                    self.note("info", f"Skipping {portal.capabilities.display_name}: daily limit already reached")
+                    continue
 
+                self._blocked_streak = 0
+                before_done = sum(self.counts[s] for s in (*CAP_STATUSES, "dry_run"))
+                try:
+                    self._run_portal(
+                        page,
+                        portal,
+                        search_cfg,
+                        resume_text,
+                        match_filter,
+                        solver,
+                        dry_run=dry_run,
+                        run_limit=portal_limit,
+                        limits=limits,
+                        refresh=refresh,
+                    )
+                except (SessionExpiredError, SiteBlockedError) as exc:
+                    if not multi:
+                        raise
+                    # Isolate portal auth/block failures so remaining enabled portals still complete.
+                    if isinstance(exc, SessionExpiredError):
+                        self.tracker.set_session(False, platform=pid)
+                    logger.warning("Stopping %s leg early: %s", portal.capabilities.display_name, exc)
+                    self.note("error", f"{portal.capabilities.display_name}: {exc}")
+                    continue
+
+                used_here = sum(self.counts[s] for s in (*CAP_STATUSES, "dry_run")) - before_done
+                if remaining_override is not None:
+                    remaining_override = max(0, remaining_override - used_here)
+                    if remaining_override <= 0:
+                        break
+
+    def _run_portal(
+        self,
+        page: Any,
+        portal: JobPortal,
+        search_cfg: SearchConfig,
+        resume_text: str,
+        match_filter: bool,
+        solver: QuestionnaireSolver,
+        *,
+        dry_run: bool,
+        run_limit: int,
+        limits: dict[str, Any],
+        refresh: bool,
+    ) -> None:
+        pid = portal.capabilities.id
+        self._verify(page, portal)
+        if refresh and portal.capabilities.supports_profile_refresh and limits["enable_profile_refresh"]:
+            self._refresh_profile(page, portal, dry_run)
+
+        if pid == DEFAULT_PORTAL_ID:
             jobs = collect_jobs(page, should_stop=self.stop_event.is_set)
-            check_stop()
-            self.scanned = len(jobs)
-            self.note("info", f"Found {len(jobs)} fresh jobs")
+        else:
+            jobs = portal.collect_jobs(page, search_cfg, should_stop=self.stop_event.is_set)
+        check_stop()
+        self.scanned += len(jobs)
+        self.note("info", f"Found {len(jobs)} fresh jobs on {portal.capabilities.display_name}" if len(self._portals_run) > 1 else f"Found {len(jobs)} fresh jobs")
 
-            # The daily limit should go to the best matches, not to whichever jobs Naukri listed first.
-            new = [job for job in jobs if not self.tracker.already_processed(job.job_id)]
-            new.sort(key=lambda job: quick_score(resume_text, job), reverse=True)
-            if match_filter:
-                candidates = self._match(page, new, resume_text, run_limit, solver)
-            else:
-                candidates = [Candidate(job) for job in new]
-            self._apply(page, candidates, solver, dry_run, run_limit)
+        # Skip already handled jobs and cross-portal duplicates before opening any detail page.
+        new: list[JobListing] = []
+        for job in jobs:
+            if self.tracker.already_processed(job.job_id, platform=pid):
+                continue
+            duplicate = self.tracker.find_cross_portal_duplicate(job.company, job.title, pid)
+            if duplicate is not None:
+                other = portal_display_name(record_platform(duplicate))
+                when = str(duplicate.get("timestamp") or "")[:10]
+                detail = f"Already applied on {other} on {when}" if when else f"Already applied on {other}"
+                self._finish(job, ApplyOutcome("skipped_cross_portal_duplicate", detail))
+                continue
+            new.append(job)
 
-    def _refresh_profile(self, page: Any, dry_run: bool) -> None:
-        """Refresh the Naukri profile. The run goes on if that fails, but the user is told."""
+        # The daily limit should go to the best matches, not to whichever jobs the portal listed first.
+        new.sort(key=lambda job: quick_score(resume_text, job), reverse=True)
+        if match_filter:
+            candidates = self._match(page, portal, new, resume_text, run_limit, solver)
+        else:
+            candidates = [Candidate(job) for job in new]
+        self._apply(
+            page,
+            portal,
+            candidates,
+            solver,
+            dry_run,
+            run_limit,
+            delay_range=(limits["min_delay_seconds"], limits["max_delay_seconds"]),
+        )
+
+    def _refresh_profile(self, page: Any, portal: JobPortal, dry_run: bool) -> None:
+        """Refresh the portal profile. The run goes on if that fails, but the user is told."""
+        pid = portal.capabilities.id
+        name = portal.capabilities.display_name
         try:
-            worked = bool(refresh_profile(page, dry_run=dry_run))
+            if pid == DEFAULT_PORTAL_ID:
+                worked = bool(refresh_profile(page, dry_run=dry_run))
+            else:
+                worked = bool(portal.refresh_profile(page, dry_run=dry_run))
         except Exception as exc:
             check_stop()  # Stop closes the page, which looks like a page error
-            logger.warning("Profile refresh failed: %s", exc)
+            logger.warning("%s profile refresh failed: %s", name, exc)
             worked = False
         if not worked:
-            self.note("error", "Your Naukri profile could not be refreshed. The run continues.")
+            self.note("error", f"Your {name} profile could not be refreshed. The run continues.")
         elif not dry_run:
-            self.note("success", "Naukri profile refreshed")
+            self.note("success", f"{name} profile refreshed")
         if not dry_run:  # a dry run changes nothing, so it says nothing about the last real refresh
-            self.tracker.set_refresh(worked)
+            self.tracker.set_refresh(worked, platform=pid)
 
-    def _match(self, page: Any, jobs: list[JobListing], resume_text: str, run_limit: int, solver: QuestionnaireSolver) -> list[Candidate]:
+    def _match(
+        self,
+        page: Any,
+        portal: JobPortal,
+        jobs: list[JobListing],
+        resume_text: str,
+        run_limit: int,
+        solver: QuestionnaireSolver,
+    ) -> list[Candidate]:
         """Compare jobs with the resume and return the ones that match well enough, best first."""
+        pid = portal.capabilities.id
         key = score_key(resume_text)
         threshold = config.RESUME_MATCH_THRESHOLD
         matched: list[Candidate] = []
@@ -328,7 +481,7 @@ class AutomationRunner:
         for at, job in enumerate(unknown):
             if at:
                 pause(random.uniform(*CHECK_DELAY))
-            outcome = check_job(page, job)
+            outcome = check_job(page, job) if pid == DEFAULT_PORTAL_ID else portal.check_job(page, job)
             if outcome.status == "ready":
                 self._blocked_streak = 0
                 batch.append(Candidate(job, checked=outcome))
@@ -365,16 +518,31 @@ class AutomationRunner:
             description = candidate.checked.description if candidate.checked else ""
             self._finish(candidate.job, ApplyOutcome("ai_limit", reason, description=description))
 
-    def _apply(self, page: Any, candidates: list[Candidate], solver: QuestionnaireSolver, dry_run: bool, run_limit: int) -> None:
-        """Apply to the candidates in order until the limit is reached."""
+    def _apply(
+        self,
+        page: Any,
+        portal: JobPortal,
+        candidates: list[Candidate],
+        solver: QuestionnaireSolver,
+        dry_run: bool,
+        run_limit: int,
+        *,
+        delay_range: tuple[float, float] | None = None,
+    ) -> None:
+        """Apply to the candidates in order until this portal's limit is reached."""
+        pid = portal.capabilities.id
         waiting = False
+        done_here = 0
         for candidate in candidates:
-            if sum(self.counts[s] for s in (*CAP_STATUSES, "dry_run")) >= run_limit:
+            if done_here >= run_limit:
                 self.note("info", f"Reached the limit of {run_limit} for this run")
                 break
             if waiting:
+                low, high = delay_range if delay_range is not None else (config.MIN_DELAY_SECONDS, config.MAX_DELAY_SECONDS)
+                if pid == DEFAULT_PORTAL_ID and (config.MIN_DELAY_SECONDS > low or config.MAX_DELAY_SECONDS > high):
+                    low, high = config.MIN_DELAY_SECONDS, config.MAX_DELAY_SECONDS
                 # Waits like human_delay, but pressing Stop ends it at once.
-                self.stop_event.wait(random.uniform(config.MIN_DELAY_SECONDS, config.MAX_DELAY_SECONDS))
+                self.stop_event.wait(random.uniform(low, high))
             if self.stop_event.is_set():
                 break
             job = candidate.job
@@ -382,24 +550,46 @@ class AutomationRunner:
                 # Its Apply button was seen minutes ago, so opening the page again would tell us nothing new.
                 reason = f"[{candidate.score}% Match] {candidate.checked.reason}"
                 self._finish(job, ApplyOutcome("dry_run", reason, candidate.score, candidate.checked.description))
+                done_here += 1
                 continue
-            outcome = safe_apply_to_job(
-                page,
-                job,
-                solver,
-                dry_run=dry_run,
-                match_score=candidate.score,
-                on_submit=partial(self.tracker.begin_application, **self._details(job)),
-            )
+            on_submit = partial(self.tracker.begin_application, **self._details(job))
+            if pid == DEFAULT_PORTAL_ID:
+                outcome = safe_apply_to_job(
+                    page,
+                    job,
+                    solver,
+                    dry_run=dry_run,
+                    match_score=candidate.score,
+                    on_submit=on_submit,
+                )
+            else:
+                outcome = portal.apply_to_job(
+                    page,
+                    job,
+                    solver,
+                    dry_run=dry_run,
+                    match_score=candidate.score,
+                    on_submit=on_submit,
+                )
             self._finish(job, outcome)
+            if outcome.status in (*CAP_STATUSES, "dry_run"):
+                done_here += 1
             waiting = True
 
     @staticmethod
     def _details(job: JobListing) -> dict[str, str]:
-        return {"job_id": job.job_id, "title": job.title, "company": job.company, "url": job.url, "query": job.query}
+        return {
+            "job_id": job.job_id,
+            "title": job.title,
+            "company": job.company,
+            "url": job.url,
+            "query": job.query,
+            "platform": job.platform,
+            "external_job_id": job.external_job_id,
+        }
 
     def _finish(self, job: JobListing, outcome: ApplyOutcome) -> None:
-        """Write down what happened to a job and tell the user. Ends the run if Naukri keeps refusing."""
+        """Write down what happened to a job and tell the user. Ends the portal leg if it keeps refusing."""
         if outcome.status == "ai_limit" and not self.counts["ai_limit"]:
             self.note("error", "Gemini limit reached. Jobs that need AI are listed under Action required for you to apply.")
         self.counts[outcome.status] += 1
@@ -407,13 +597,16 @@ class AutomationRunner:
         self.tracker.record_job(
             **self._details(job), status=outcome.status, reason=outcome.reason, run=self._progress(), description=outcome.description
         )
-        logger.info("%s: %s @ %s (%s)", status_label(outcome.status), job.title, job.company, outcome.reason)
+        logger.info("[%s] %s: %s @ %s (%s)", job.platform, status_label(outcome.status), job.title, job.company, outcome.reason)
         kind = {"applied": "success", "dry_run": "success", "failed": "error", "blocked": "error"}.get(outcome.status, "skip")
-        self.note(kind, f"{status_label(outcome.status)}: {job.title}, {job.company}")
+        prefix = f"[{portal_display_name(job.platform)}] " if len(self._portals_run) > 1 else ""
+        self.note(kind, f"{prefix}{status_label(outcome.status)}: {job.title}, {job.company}")
 
         self._blocked_streak = self._blocked_streak + 1 if outcome.status == "blocked" else 0
         if self._blocked_streak >= BLOCKED_STREAK_LIMIT:
-            raise SiteBlockedError(BLOCKED_RUN_MESSAGE)
+            if job.platform == DEFAULT_PORTAL_ID:
+                raise SiteBlockedError(BLOCKED_RUN_MESSAGE)
+            raise SiteBlockedError(f"{portal_display_name(job.platform)} is refusing access, so that portal was stopped. Wait a while before trying again.")
 
     @staticmethod
     def _send_summary(processed: list[tuple[JobListing, str]], counts: Counter[str], scanned: int, dry_run: bool) -> None:
@@ -424,17 +617,17 @@ class AutomationRunner:
         lines += [f"{status_label(status)}: {count}" for status, count in counts.most_common()]
         body = "\n".join(lines)
         html_body = f"<p>{'<br>'.join(html.escape(line) for line in lines)}</p>"
-        for status, heading in (("applied", "Applied"), ("unconfirmed", "Not confirmed, please check on Naukri")):
+        for status, heading in (("applied", "Applied"), ("unconfirmed", "Not confirmed, please check on the portal")):
             jobs = [job for job, outcome in processed if outcome == status]
             if jobs:
-                body += f"\n\n{heading}:\n" + "\n".join(f"- {j.title} @ {j.company} ({j.url})" for j in jobs)
+                body += f"\n\n{heading}:\n" + "\n".join(f"- [{portal_display_name(j.platform)}] {j.title} @ {j.company} ({j.url})" for j in jobs)
                 items = "".join(
-                    f'<li>{html.escape(j.title)} @ {html.escape(j.company)}: <a href="{html.escape(j.url, quote=True)}">Job link</a></li>'
+                    f'<li>[{html.escape(portal_display_name(j.platform))}] {html.escape(j.title)} @ {html.escape(j.company)}: <a href="{html.escape(j.url, quote=True)}">Job link</a></li>'
                     for j in jobs
                 )
                 html_body += f"<p><strong>{heading}</strong></p><ul>{items}</ul>"
         external = [(job.title, job.company, job.url) for job, outcome in processed if outcome == "skipped_external"]
         plain_skipped, html_skipped = build_skipped_external_sections(external)
         send_summary_notification(
-            f"Naukri run summary: {counts['applied']} applied", body + plain_skipped, html_body=html_body + html_skipped
+            f"Job Assistant run summary: {counts['applied']} applied", body + plain_skipped, html_body=html_body + html_skipped
         )

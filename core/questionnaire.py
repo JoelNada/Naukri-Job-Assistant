@@ -99,6 +99,8 @@ def build_candidate_context(resume_text: str = "") -> str:
     profile = getattr(config, "CANDIDATE_PROFILE", {}) or {}
     label_map = [
         ("full_name", "Full Name"),
+        ("current_company", "Current Company"),
+        ("current_title", "Current Title"),
         ("total_experience", "Total Experience"),
         ("current_ctc", "Current CTC"),
         ("expected_ctc", "Expected CTC"),
@@ -106,6 +108,9 @@ def build_candidate_context(resume_text: str = "") -> str:
         ("current_location", "Current Location"),
         ("preferred_locations", "Preferred Locations"),
         ("willing_to_relocate", "Willing to Relocate"),
+        ("work_authorization", "Work Authorization"),
+        ("linkedin_url", "LinkedIn URL"),
+        ("github_url", "GitHub / Portfolio URL"),
         ("skills", "Key Skills"),
         ("additional_notes", "Additional Notes"),
     ]
@@ -131,21 +136,34 @@ def build_candidate_context(resume_text: str = "") -> str:
 
 
 # Facts only the candidate can state. The AI is never asked about them unless the user filled them in.
+_EXPECTED_CTC_RE = re.compile(r"\b(expected|desired|expecting)\b.*\b(ctc|salary|package|compensation|lpa)\b|\bectc\b")
+_CURRENT_CTC_EXPLICIT_RE = re.compile(r"\b(current|present|existing|last drawn)\b.*\b(ctc|salary|package|compensation|lpa)\b|\bcctc\b")
+_ANY_CTC_RE = re.compile(r"\b(ctc|salary|package|compensation|lpa)\b")
+
 PERSONAL_FACTS: list[tuple[str, str, str]] = [
-    ("expected_ctc", "Expected CTC", r"\b(expected|desired|expecting)\b.*\b(ctc|salary|package|compensation|lpa)\b|\bectc\b"),
-    ("current_ctc", "Current CTC", r"\b(ctc|salary|package|compensation|lpa)\b"),
     ("notice_period", "Notice Period", r"\bnotice\b|\b(how soon|when|earliest|days).*\bjoin|\bimmediate(ly)? join|\bjoin(er|ing)?\b.*\bimmediate"),
     ("willing_to_relocate", "Willing to Relocate", r"\brelocat"),
+    ("linkedin_url", "LinkedIn URL", r"\blinkedin\b.*\b(url|link|profile|id)\b|\b(url|link|profile)\b.*\blinkedin\b"),
+    ("github_url", "GitHub / Portfolio URL", r"\bgithub\b.*\b(url|link|profile|id|portfolio)\b|\b(url|link|profile|portfolio)\b.*\bgithub\b"),
 ]
 
 
+def _profile_filled(key: str) -> bool:
+    return bool(str(config.CANDIDATE_PROFILE.get(key, "") or "").strip())
+
+
 def missing_personal_fact(prompt: str) -> str | None:
-    """Return the profile field a question needs if the user has not filled it in."""
+    """Return the first required profile field a question needs that the user has not filled in."""
     norm = normalize_text(prompt)
+    asks_expected = bool(_EXPECTED_CTC_RE.search(norm))
+    asks_current = bool(_CURRENT_CTC_EXPLICIT_RE.search(norm)) or (bool(_ANY_CTC_RE.search(norm)) and not asks_expected)
+    if asks_expected and not _profile_filled("expected_ctc"):
+        return "Expected CTC"
+    if asks_current and not _profile_filled("current_ctc"):
+        return "Current CTC"
     for key, label, pattern in PERSONAL_FACTS:
-        if re.search(pattern, norm):
-            filled = str(config.CANDIDATE_PROFILE.get(key, "") or "").strip()
-            return None if filled else label
+        if re.search(pattern, norm) and not _profile_filled(key):
+            return label
     return None
 
 

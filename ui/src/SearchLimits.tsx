@@ -5,6 +5,7 @@ import { ClassicCard as Card, Field, Switch } from "./components";
 import { useStore } from "./store";
 
 const toForm = (s: Settings) => ({
+  enabled_portals: s.enabled_portals?.length ? s.enabled_portals : ["naukri"],
   search_queries: s.search_queries.join("\n"),
   target_locations: s.target_locations.join(", "),
   daily_cap: String(s.daily_cap),
@@ -51,10 +52,48 @@ export function SearchLimits() {
     onChange: (event: { target: { value: string } }) => setForm({ ...form, [key]: event.target.value }),
   });
   const number = { inputMode: "numeric", className: "field" } as const;
+  const catalog = settings.portal_catalog ?? [];
+  const togglePortal = (id: string) => {
+    const active = form.enabled_portals.includes(id);
+    if (active && form.enabled_portals.length <= 1) return;
+    setForm({
+      ...form,
+      enabled_portals: active ? form.enabled_portals.filter((p) => p !== id) : [...form.enabled_portals, id],
+    });
+  };
 
   return (
     <Card icon={SlidersHorizontal} title="Search & limits" note="Which jobs the automation looks for, and how many it applies to" tour="search">
       <form className="grid gap-x-5 gap-y-4 lg:grid-cols-[1fr_1.6fr]" onSubmit={(event) => { event.preventDefault(); void save(); }}>
+        {catalog.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 border-b border-line pb-3 lg:col-span-2">
+            <span className="mr-1 font-medium">Job portals</span>
+            {catalog.map((portal) => {
+              const checked = form.enabled_portals.includes(portal.id);
+              return (
+                <button
+                  key={portal.id}
+                  type="button"
+                  aria-pressed={checked}
+                  disabled={!portal.implemented}
+                  title={portal.implemented ? `${portal.name} (${portal.discoveryMode})` : `${portal.name} support coming next`}
+                  onClick={() => togglePortal(portal.id)}
+                  className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-sm font-medium transition-colors ${
+                    !portal.implemented
+                      ? "border-line bg-paper text-soft opacity-65"
+                      : checked
+                        ? "border-brand bg-brand-tint text-brand-deep"
+                        : "border-line bg-surface text-soft hover:border-soft hover:text-ink"
+                  }`}
+                >
+                  <span>{portal.name}</span>
+                  {!portal.implemented && <span className="text-xs text-soft">Soon</span>}
+                </button>
+              );
+            })}
+            {errors.enabled_portals && <p className="w-full text-sm text-brick">{errors.enabled_portals}</p>}
+          </div>
+        )}
         <Field label="Job keywords" hint="One per line, such as Python Developer">
           {(p) => <textarea {...p} rows={7} className="field resize-y" {...text("search_queries")} />}
         </Field>

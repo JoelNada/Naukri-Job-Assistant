@@ -133,19 +133,34 @@ function SetupRow({ icon: Icon, name, detail, ready, action }: { icon: LucideIco
 }
 
 function SetupStatus() {
-  const { status, go, act } = useStore();
-  const { session, browser, gemini, resume } = status.setup;
+  const { status, settings, go, act } = useStore();
+  const { session, sessions, browser, gemini, resume } = status.setup;
   const busy = status.state !== "idle";
   const small = "btn h-7 px-2.5 text-sm";
-  const login =
+  const enabled = settings.enabled_portals?.length ? settings.enabled_portals : ["naukri"];
+  const catalogById = new Map((settings.portal_catalog ?? []).map((p) => [p.id, p]));
+  const sessionText = (info: { logged_in?: boolean; checked_at?: string }) =>
     status.state === "login" ? "Log in, then close that window"
     : status.state === "checking" ? "Checking your login"
-    : session.checked_at ? `${session.logged_in ? "Logged in" : "Logged out"}, checked ${dayAndTime(session.checked_at).replace("Today", "today")}`
+    : info.checked_at ? `${info.logged_in ? "Logged in" : "Logged out"}, checked ${dayAndTime(info.checked_at).replace("Today", "today")}`
     : "Log in once to begin";
   return (
     <Card icon={CircleCheck} title="Automation status" note="Check the readiness of required components">
       <ul className="-mt-1">
-        <SetupRow icon={UserRound} name="Naukri session" detail={login} ready={!!session.logged_in && !busy} action={busy ? <Tag tone="bg-mute-tint text-soft">In use</Tag> : <button className={small} onClick={() => void act(api.openLogin)}>Log in</button>} />
+        {enabled.map((pid) => {
+          const info = sessions?.[pid] ?? (pid === "naukri" ? session : {});
+          const name = catalogById.get(pid)?.name ?? pid;
+          return (
+            <SetupRow
+              key={pid}
+              icon={UserRound}
+              name={`${name} session`}
+              detail={sessionText(info)}
+              ready={!!info.logged_in && !busy}
+              action={busy ? <Tag tone="bg-mute-tint text-soft">In use</Tag> : <button className={small} onClick={() => void act(() => api.openLogin(pid))}>Log in</button>}
+            />
+          );
+        })}
         <SetupRow icon={Globe} name="Browser" detail={browser ?? "Install Google Chrome or Edge"} ready={!!browser} action={<Tag tone="bg-brick-tint text-brick">Missing</Tag>} />
         <SetupRow icon={Sparkles} name="Gemini AI" detail={gemini ? "API key saved" : "Needed to answer questions"} ready={gemini} action={<button className={small} onClick={() => go("settings")}>Add key</button>} />
         <SetupRow icon={FileText} name="Resume" detail={resume ?? "No file chosen"} ready={!!resume} action={<button className={small} onClick={() => go("settings")}>Choose</button>} />
@@ -335,7 +350,7 @@ export function AutomationControl() {
       <div className="space-y-3">
         <Switch inverse label="Dry run" hint="Checks jobs without applying" disabled={!idle} checked={settings.dry_run} onChange={(dry_run) => change({ dry_run })} />
         <Switch inverse label="Headless browser" hint="Runs without showing a window" disabled={!idle} checked={settings.headless} onChange={(headless) => change({ headless })} />
-        <Switch inverse label="Refresh Naukri profile" hint={refreshHint(status.setup.refresh)} disabled={!idle} checked={settings.enable_profile_refresh} onChange={(enable_profile_refresh) => change({ enable_profile_refresh })} />
+        <Switch inverse label="Refresh profile" hint={refreshHint(status.setup.refresh)} disabled={!idle} checked={settings.enable_profile_refresh} onChange={(enable_profile_refresh) => change({ enable_profile_refresh })} />
       </div>
 
       <div className="mt-3 border-t border-white/20 pt-3">
@@ -343,12 +358,19 @@ export function AutomationControl() {
         <div role="progressbar" aria-label="Daily quota used" aria-valuemin={0} aria-valuemax={cap} aria-valuenow={Math.min(used, cap)} className="h-2 rounded-sm bg-white/20">
           <div className="h-2 rounded-sm bg-marigold transition-[width] duration-500 ease-natural" style={{ width: `${Math.min(100, (used / cap) * 100)}%` }} />
         </div>
+        {status.portalQuotas && Object.keys(status.portalQuotas).length > 1 && (
+          <div className="mt-2 flex flex-wrap gap-2 text-xs text-white/80">
+            {Object.entries(status.portalQuotas).map(([pid, q]) => (
+              <span key={pid} className="rounded bg-white/10 px-2 py-0.5">{pid}: {q.used}/{q.cap}</span>
+            ))}
+          </div>
+        )}
       </div>
 
       {confirming && (
         <Dialog title="Submit real applications?" onClose={() => setConfirming(false)}>
           {(close) => <>
-          <p>This run can send up to {plural(left, "application")} on Naukri today. They cannot be taken back from here.</p>
+          <p>This run can send up to {plural(left, "application")} {(settings.enabled_portals?.length ?? 1) > 1 ? "across your enabled portals" : "on Naukri"} today. They cannot be taken back from here.</p>
           <div className="mt-5 flex justify-end gap-2.5">
             <button className="btn" onClick={close}>Cancel</button>
             <button className="btn btn-primary" onClick={() => { close(); void start(false); }}>Start applying</button>

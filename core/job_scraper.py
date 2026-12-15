@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import re
-from dataclasses import dataclass
 from typing import Callable
 
 from playwright.sync_api import Page
@@ -12,6 +11,7 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 import config
 from core.browser import SessionExpiredError, SiteBlockedError, human_delay, is_access_denied, is_login_page_url
+from core.portals.base import JobListing
 
 logger = logging.getLogger(__name__)
 
@@ -21,20 +21,10 @@ EXTERNAL_APPLY_PHRASES = (
     "apply on employer site",
 )
 
-
-@dataclass(frozen=True)
-class JobListing:
-    """Metadata for a scraped Naukri job card."""
-
-    job_id: str
-    title: str
-    company: str
-    location: str
-    experience: str
-    url: str
-    query: str
-    skills: tuple[str, ...] = ()  # shown on the search results card, when Naukri shows them
-    summary: str = ""
+_POSTED_FALLBACK_RE = re.compile(
+    r"\b(?:just now|today|yesterday|few (?:sec|min|hour|hr)s? ago|\d+\s*\+?\s*(?:min|hr|hour|day|week|month)s?\s*ago)\b",
+    re.IGNORECASE,
+)
 
 
 def _slugify(text: str) -> str:
@@ -83,10 +73,23 @@ CARD_SELECTOR = "div.srp-jobtuple-wrapper, article.jobTuple, [data-job-id]"
 FIRST_TITLE_SELECTOR = ".srp-jobtuple-wrapper a.title, .jobTuple a.title, [data-job-id] a.title"
 
 
+def _is_disabled_link(locator) -> bool:
+    """Return True when a pagination link is visibly disabled."""
+    try:
+        if locator.get_attribute("disabled") is not None:
+            return True
+        if (locator.get_attribute("aria-disabled") or "").strip().lower() == "true":
+            return True
+        classes = (locator.get_attribute("class") or "").lower()
+        return "disabled" in classes
+    except Exception:
+        return False
+
+
 def _go_to_next_page(page: Page) -> bool:
     """Click Naukri's own Next link. Opening a '-2' address directly can show page 1 again."""
     next_link = page.locator("a:has-text('Next')").last
-    if next_link.count() == 0:
+    if next_link.count() == 0 or _is_disabled_link(next_link):
         return False
     try:
         before = page.locator(FIRST_TITLE_SELECTOR).first.get_attribute("href")
@@ -143,6 +146,7 @@ def _scrape_cards_on_page(page: Page, query: str, max_age_hours: float | None = 
 
     listings: list[JobListing] = []
     count = cards.count()
+    unreadable_dates = 0
     for idx in range(count):
         card = cards.nth(idx)
         try:
@@ -176,8 +180,13 @@ def _scrape_cards_on_page(page: Page, query: str, max_age_hours: float | None = 
             if max_age_hours is not None:
                 post_el = card.locator("span.job-post-day, .job-post-day, span[class*='post-day']").first
                 posted_text = (post_el.inner_text() if post_el.count() > 0 else "").strip()
+                if not posted_text:
+                    card_text = (card.inner_text() or "").strip()
+                    fallback = _POSTED_FALLBACK_RE.search(card_text)
+                    posted_text = fallback.group(0) if fallback else ""
                 posted_hours = parse_posted_age_hours(posted_text)
                 if posted_hours is None:
+                    unreadable_dates += 1
                     logger.warning("Skipping '%s': could not read when it was posted ('%s').", title, posted_text)
                     continue
                 if posted_hours > max_age_hours:
@@ -204,6 +213,14 @@ def _scrape_cards_on_page(page: Page, query: str, max_age_hours: float | None = 
         except Exception as exc:
             logger.debug("Failed to parse job card #%d: %s", idx, exc)
             continue
+
+    if count >= 3 and unreadable_dates >= count * 0.8:
+        logger.warning(
+            "Could not read posted dates on %d of %d Naukri cards for '%s'; the page layout may have changed.",
+            unreadable_dates,
+            count,
+            query,
+        )
 
     return listings
 

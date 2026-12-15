@@ -101,12 +101,19 @@ TELEGRAM_BOT_TOKEN: str = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
 TELEGRAM_CHAT_ID: str = os.getenv("TELEGRAM_CHAT_ID", "").strip()
 
 
+# Multi-portal configuration (defaults to Naukri only for seamless upgrades)
+ENABLED_PORTALS: list[str] = ["naukri"]
+PORTAL_SETTINGS: dict[str, dict[str, Any]] = {}
+CROSS_PORTAL_DEDUPE_DAYS: int = 30
+
 # True when user_config.json existed but could not be read, so the GUI can tell the user.
 SETTINGS_LOAD_FAILED: bool = False
 
 # Candidate profile used as context for Gemini AI questionnaire answering
 CANDIDATE_PROFILE: dict[str, str] = {
     "full_name": "",
+    "current_company": "",
+    "current_title": "",
     "total_experience": "",
     "current_ctc": "",
     "expected_ctc": "",
@@ -114,9 +121,40 @@ CANDIDATE_PROFILE: dict[str, str] = {
     "current_location": "",
     "preferred_locations": "",
     "willing_to_relocate": "",
+    "work_authorization": "",
+    "linkedin_url": "",
+    "github_url": "",
     "skills": "",
     "additional_notes": "",
 }
+
+
+def get_portal_limits(
+    portal_id: str,
+    *,
+    default_cap: int | None = None,
+    default_delay: tuple[float, float] | None = None,
+    supports_refresh: bool = True,
+    default_refresh: bool | None = None,
+) -> dict[str, Any]:
+    """Return effective daily cap, delay range, and refresh flag for one portal."""
+    pid = (portal_id or "naukri").strip().lower()
+    override = PORTAL_SETTINGS.get(pid) or {}
+    cap_default = DAILY_CAP if pid == "naukri" else (default_cap if default_cap is not None else DAILY_CAP)
+    delay_default = (MIN_DELAY_SECONDS, MAX_DELAY_SECONDS) if pid == "naukri" else (default_delay or (MIN_DELAY_SECONDS, MAX_DELAY_SECONDS))
+    cap = int(override["daily_cap"]) if "daily_cap" in override else int(cap_default)
+    min_d = float(override["min_delay_seconds"]) if "min_delay_seconds" in override else float(delay_default[0])
+    max_d = float(override["max_delay_seconds"]) if "max_delay_seconds" in override else float(delay_default[1])
+    if MIN_DELAY_SECONDS == 0.0 and MAX_DELAY_SECONDS == 0.0 and "min_delay_seconds" not in override:
+        min_d = max_d = 0.0
+    refresh_base = ENABLE_PROFILE_REFRESH if default_refresh is None else default_refresh
+    refresh = bool(override.get("enable_profile_refresh", refresh_base)) if supports_refresh else False
+    return {
+        "daily_cap": max(1, cap),
+        "min_delay_seconds": max(0.0, min_d),
+        "max_delay_seconds": max(min_d, max_d),
+        "enable_profile_refresh": refresh,
+    }
 
 
 def ensure_runtime_dirs() -> None:
@@ -133,6 +171,9 @@ def ensure_runtime_dirs() -> None:
 def get_default_user_config() -> dict[str, Any]:
     """Return a clean default user configuration dictionary (no personal data)."""
     return {
+        "enabled_portals": list(ENABLED_PORTALS),
+        "portal_settings": {k: dict(v) for k, v in PORTAL_SETTINGS.items()},
+        "cross_portal_dedupe_days": int(CROSS_PORTAL_DEDUPE_DAYS),
         "search_queries": list(SEARCH_QUERIES),
         "target_locations": list(TARGET_LOCATIONS),
         "experience_years": int(EXPERIENCE_YEARS),
@@ -166,6 +207,7 @@ def get_default_user_config() -> dict[str, Any]:
 
 def apply_user_config(cfg: dict[str, Any]) -> None:
     """Apply a user config dictionary to module-level config globals."""
+    global ENABLED_PORTALS, PORTAL_SETTINGS, CROSS_PORTAL_DEDUPE_DAYS
     global SEARCH_QUERIES, TARGET_LOCATIONS, EXPERIENCE_YEARS, FRESHNESS_DAYS
     global FRESHNESS_UNIT, FRESHNESS_VALUE
     global MAX_PAGES_PER_QUERY, DAILY_CAP, MIN_DELAY_SECONDS, MAX_DELAY_SECONDS
@@ -174,6 +216,30 @@ def apply_user_config(cfg: dict[str, Any]) -> None:
     global RESUME_MATCH_FILTER_ENABLED, RESUME_MATCH_THRESHOLD
     global SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, NOTIFY_EMAIL_TO
 
+    if "enabled_portals" in cfg and isinstance(cfg["enabled_portals"], list):
+        portals = list(dict.fromkeys(str(p).strip().lower() for p in cfg["enabled_portals"] if str(p).strip()))
+        if portals:
+            ENABLED_PORTALS = portals
+    if "portal_settings" in cfg and isinstance(cfg["portal_settings"], dict):
+        cleaned: dict[str, dict[str, Any]] = {}
+        for pid, raw in cfg["portal_settings"].items():
+            if not isinstance(raw, dict):
+                continue
+            entry: dict[str, Any] = {}
+            if "daily_cap" in raw:
+                entry["daily_cap"] = max(1, int(raw["daily_cap"]))
+            if "min_delay_seconds" in raw:
+                entry["min_delay_seconds"] = max(1.0, float(raw["min_delay_seconds"]))
+            if "max_delay_seconds" in raw:
+                low = float(entry.get("min_delay_seconds", MIN_DELAY_SECONDS))
+                entry["max_delay_seconds"] = max(low, float(raw["max_delay_seconds"]))
+            if "enable_profile_refresh" in raw:
+                entry["enable_profile_refresh"] = bool(raw["enable_profile_refresh"])
+            if entry:
+                cleaned[str(pid).strip().lower()] = entry
+        PORTAL_SETTINGS = cleaned
+    if "cross_portal_dedupe_days" in cfg:
+        CROSS_PORTAL_DEDUPE_DAYS = max(0, min(365, int(cfg["cross_portal_dedupe_days"])))
     if "search_queries" in cfg and isinstance(cfg["search_queries"], list):
         SEARCH_QUERIES = [str(q).strip() for q in cfg["search_queries"] if str(q).strip()]
     if "target_locations" in cfg and isinstance(cfg["target_locations"], list):

@@ -7,12 +7,12 @@ import logging
 import config
 from core.browser import SessionExpiredError, has_saved_profile
 from core.notifier import send_summary_notification, setup_logging
-from core.runner import AutomationRunner
+from core.runner import AutomationRunner, _enabled_portals, _portal_limits
 from core.tracker import JobTracker
 
 logger = logging.getLogger(__name__)
 
-NO_LOGIN = "You have not logged in to Naukri yet. Open the app and click Naukri session on the Dashboard."
+NO_LOGIN = "You have not logged in yet. Open the app and sign in from Automation status on the Dashboard."
 
 
 def run_once(
@@ -26,11 +26,18 @@ def run_once(
     if limit is not None and limit <= 0:
         logger.info("The limit is 0, so there is nothing to do.")
         return 0
-    if not dry_run and tracker.remaining_daily_quota(config.DAILY_CAP) <= 0:
-        logger.info("Today's limit of %d applications is already used.", config.DAILY_CAP)
-        tracker.mark_run_completed()
-        return 0
-    if not config.SEARCH_QUERIES:
+    portals = _enabled_portals()
+    if not dry_run:
+        total_cap = sum(_portal_limits(p)["daily_cap"] for p in portals)
+        total_remaining = sum(
+            tracker.remaining_daily_quota(_portal_limits(p)["daily_cap"], platform=p.capabilities.id)
+            for p in portals
+        )
+        if total_remaining <= 0:
+            logger.info("Today's limit of %d applications is already used.", total_cap)
+            tracker.mark_run_completed()
+            return 0
+    if any(p.capabilities.discovery_mode != "feed" for p in portals) and not config.SEARCH_QUERIES:
         return _failed("Add at least one job keyword under Search & limits first.", 1)
     if not has_saved_profile():
         return _failed(NO_LOGIN, 2)

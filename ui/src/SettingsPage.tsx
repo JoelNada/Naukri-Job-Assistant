@@ -8,6 +8,8 @@ import { useStore } from "./store";
 
 const PROFILE: [string, string, string?][] = [
   ["full_name", "Full name"],
+  ["current_company", "Current company"],
+  ["current_title", "Current job title"],
   ["total_experience", "Total experience", "3 years"],
   ["current_ctc", "Current CTC", "8 LPA"],
   ["expected_ctc", "Expected CTC", "12 LPA"],
@@ -15,6 +17,9 @@ const PROFILE: [string, string, string?][] = [
   ["current_location", "Current city"],
   ["preferred_locations", "Preferred cities"],
   ["willing_to_relocate", "Willing to relocate", "Yes"],
+  ["work_authorization", "Work authorization", "Authorized to work in India"],
+  ["linkedin_url", "LinkedIn URL", "https://linkedin.com/in/..."],
+  ["github_url", "GitHub or portfolio URL", "https://github.com/..."],
 ];
 
 export function SettingsPage() {
@@ -117,9 +122,19 @@ function SecretField({ name, label, hint, bind }: SecretProps) {
 function ProfileSettings() {
   const { settings, setSettings, status, act } = useStore();
   const [filling, setFilling] = useState(false);
-  const { bind, save, dirty } = useSettingsForm(
-    (s) => ({ ...s.candidate_profile, gemini_model: s.gemini_model, gemini_api_key: "" }),
-    ({ gemini_model, gemini_api_key, ...candidate_profile }) => ({ candidate_profile, gemini_model, ...(gemini_api_key && { gemini_api_key }) }),
+  const { bind, errors, save, dirty } = useSettingsForm(
+    (s) => ({
+      ...s.candidate_profile,
+      gemini_model: s.gemini_model,
+      gemini_api_key: "",
+      cross_portal_dedupe_days: String(s.cross_portal_dedupe_days ?? 30),
+    }),
+    ({ gemini_model, gemini_api_key, cross_portal_dedupe_days, ...candidate_profile }) => ({
+      candidate_profile,
+      gemini_model,
+      cross_portal_dedupe_days,
+      ...(gemini_api_key && { gemini_api_key }),
+    }),
   );
   const autofill = async () => {
     if (dirty && !(await save())) return;
@@ -155,6 +170,9 @@ function ProfileSettings() {
           {PROFILE.map(([key, label, example]) => (
             <Field key={key} label={label}>{(p) => <input {...p} {...bind(key)} placeholder={example && `For example, ${example}`} className="field" />}</Field>
           ))}
+          <Field label="Skip duplicates across portals (days)" hint="0 turns off cross-portal duplicate skipping" error={errors.cross_portal_dedupe_days}>
+            {(p) => <input {...p} inputMode="numeric" {...bind("cross_portal_dedupe_days")} className="field" />}
+          </Field>
           <Field label="Key skills" hint="Separate with commas" className="sm:col-span-2">{(p) => <textarea {...p} {...bind("skills")} rows={2} className="field" />}</Field>
           <Field label="Anything else the AI should know" className="sm:col-span-2">{(p) => <textarea {...p} {...bind("additional_notes")} rows={2} className="field" />}</Field>
         </div>

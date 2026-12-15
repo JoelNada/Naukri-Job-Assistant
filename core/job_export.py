@@ -7,6 +7,8 @@ import re
 from pathlib import Path
 from typing import Any, Iterable
 
+from core.portals.registry import portal_display_name
+
 STATUS_LABELS = {
     "applied": "Applied",
     "unconfirmed": "Not confirmed",
@@ -15,8 +17,9 @@ STATUS_LABELS = {
     "skipped_external": "Company site",
     "skipped_low_match": "Low match",
     "skipped_unknown_question": "Unknown question",
+    "skipped_cross_portal_duplicate": "Duplicate (other portal)",
     "ai_limit": "AI limit reached",
-    "blocked": "Blocked by Naukri",
+    "blocked": "Blocked by portal",
     "failed": "Failed",
     "manual": "Added by you",
 }
@@ -42,10 +45,12 @@ def export_jobs_csv(jobs: Iterable[dict[str, Any]], path: str | Path) -> None:
     # utf-8-sig lets Excel show non-English characters correctly.
     with open(path, "w", newline="", encoding="utf-8-sig") as fh:
         writer = csv.writer(fh)
-        writer.writerow(["Job ID", "Title", "Company", "Status", "Match", "Reason", "Date", "Link"])
+        writer.writerow(["Portal", "Job ID", "Title", "Company", "Status", "Match", "Reason", "Date", "Link"])
         for job in jobs:
             reason = str(job.get("reason") or "")
+            platform = str(job.get("platform") or ("manual" if job.get("manual") else "naukri"))
             row = [
+                portal_display_name(platform),
                 job.get("job_id"),
                 job.get("title"),
                 job.get("company"),

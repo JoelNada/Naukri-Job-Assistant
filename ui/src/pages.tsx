@@ -39,18 +39,22 @@ export function Applications() {
   const { data, filter, act } = useStore();
   const [search, setSearch] = useState(filter.search);
   const [stage, setStage] = useState<string>(filter.stage);
+  const [portal, setPortal] = useState("all");
   const [day, setDay] = useState("");
   const [adding, setAdding] = useState(false);
   useEffect(() => {
     setSearch(filter.search);
     setStage(filter.stage);
+    setPortal("all");
     setDay("");
   }, [filter]);
 
   // Jobs the user never applied to can be listed too, so every result can be found and exported.
   const outcomes = useMemo(() => [...new Map(data.jobs.filter((j) => !j.stage).map((j) => [j.status, j.statusLabel]))], [data.jobs]);
+  const portals = useMemo(() => [...new Map(data.jobs.map((j) => [j.platform, j.platformLabel || j.platform]))], [data.jobs]);
   const jobs = data.jobs.filter((job) => {
     if (!matches(job, search)) return false;
+    if (portal !== "all" && job.platform !== portal) return false;
     if (day && (job.appliedOn ?? job.seenOn).slice(0, 10) !== day) return false;
     if (stage === "everything") return true;
     if (stage === "all") return (job.stage && job.stage !== "saved") || (!job.stage && job.status === "unconfirmed");
@@ -73,6 +77,12 @@ export function Applications() {
             {day && <button type="button" className="link" onClick={() => setDay("")}>All days</button>}
             <input aria-label="Day applied" title="Show one day" type="date" max={new Date().toLocaleDateString("en-CA")} value={day} onChange={(e) => setDay(e.target.value)} className="field w-40" />
             <input aria-label="Search by title or company" type="search" placeholder="Search title or company" value={search} onChange={(e) => setSearch(e.target.value)} className="field w-60" />
+            {portals.length > 1 && (
+              <select aria-label="Job portal" value={portal} onChange={(e) => setPortal(e.target.value)} className="field w-40">
+                <option value="all">All portals</option>
+                {portals.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+              </select>
+            )}
             <select aria-label="Stage or result" value={stage} onChange={(e) => setStage(e.target.value)} className="field w-52">
               <option value="all">All applications</option>
               <option value="everything">Every job found</option>
@@ -83,7 +93,7 @@ export function Applications() {
         }
       >
         {jobs.length
-          ? <PagedJobs key={`${search}|${stage}|${day}`} jobs={jobs} />
+          ? <PagedJobs key={`${search}|${portal}|${stage}|${day}`} jobs={jobs} />
           : <Empty>No jobs match. Change the day, search or stage, or add an application you sent yourself.</Empty>}
       </Card>
       {adding && <AddApplication onClose={() => setAdding(false)} />}
@@ -105,11 +115,11 @@ export function Discover() {
       </PageHead>
       <div className="grid gap-4">
         {limited.length > 0 && (
-          <Card title={`${plural(limited.length, "job")} stopped at your Gemini API limit`} note="The automation needed AI for these and your key ran out of requests. Apply on Naukri yourself, or leave them: the next run tries again." className="border-marigold bg-marigold-tint">
-            <ManualJobs key={search} jobs={limited} act={act} openLabel="Apply on Naukri" showReason />
+          <Card title={`${plural(limited.length, "job")} stopped at your Gemini API limit`} note="The automation needed AI for these and your key ran out of requests. Apply yourself, or leave them: the next run tries again." className="border-marigold bg-marigold-tint">
+            <ManualJobs key={search} jobs={limited} act={act} openLabel={(job) => `Apply on ${job.platformLabel || "portal"}`} showReason />
           </Card>
         )}
-        <Card title="Apply on the company's site" note="These need you: they do not accept applications through Naukri" tour="external">
+        <Card title="Apply on the company's site" note="These need you: they do not accept direct applications through the portal" tour="external">
           {external.length ? <ManualJobs key={search} jobs={external} act={act} openLabel="Open" /> : <Empty>Company-site jobs collect here after a run, so you can apply to them yourself.</Empty>}
         </Card>
         <Card title="Other jobs found" note="Checked in a dry run, skipped, or not completed. Open a row's menu to see why.">
@@ -122,8 +132,9 @@ export function Discover() {
   );
 }
 
-function ManualJobs({ jobs, act, openLabel, showReason }: { jobs: Job[]; act: ReturnType<typeof useStore>["act"]; openLabel: string; showReason?: boolean }) {
+function ManualJobs({ jobs, act, openLabel, showReason }: { jobs: Job[]; act: ReturnType<typeof useStore>["act"]; openLabel: string | ((job: Job) => string); showReason?: boolean }) {
   const [shown, setShown] = useState(8);
+  const showPortal = new Set(jobs.map((j) => j.platform)).size > 1;
   return (
     <>
       <ul>
@@ -131,13 +142,16 @@ function ManualJobs({ jobs, act, openLabel, showReason }: { jobs: Job[]; act: Re
           <li key={job.id} className="flex flex-wrap items-center gap-2.5 border-b border-line/70 py-3 last:border-0">
             <div className="min-w-0 flex-1 basis-44">
               <p className="truncate font-medium">{job.title}</p>
-              <p className="truncate text-sm text-soft">{job.company}, found {longDate(job.seenOn)}</p>
+              <p className="truncate text-sm text-soft">
+                {job.company}, found {longDate(job.seenOn)}
+                {showPortal && job.platformLabel ? ` · ${job.platformLabel}` : ""}
+              </p>
               {showReason && job.reason && <p className="mt-0.5 text-sm break-words text-marigold-ink">{job.reason.replace(/\. Apply yourself from Action required\.$/, ".")}</p>}
             </div>
             {job.stage === "saved"
               ? <StageTag job={job} />
               : <button className="btn" onClick={() => void act(() => api.setStage(job.id, "saved"), "Saved")}><Bookmark aria-hidden className="size-4" />Save</button>}
-            <button className="btn" disabled={!job.hasLink} onClick={() => void act(() => api.openJob(job.id))}><ExternalLink aria-hidden className="size-4" />{openLabel}</button>
+            <button className="btn" disabled={!job.hasLink} onClick={() => void act(() => api.openJob(job.id))}><ExternalLink aria-hidden className="size-4" />{typeof openLabel === "function" ? openLabel(job) : openLabel}</button>
             <button className="btn" onClick={() => void act(() => api.setStage(job.id, "applied"), "Marked as applied")}>I applied</button>
           </li>
         ))}
@@ -181,7 +195,7 @@ function DailyRun() {
       {confirming && (
         <Dialog title="Apply every day without asking?" onClose={() => setConfirming(false)}>
           {(close) => <>
-            <p>The daily run will send up to {settings.daily_cap} real applications a day on Naukri without asking you first. They cannot be taken back from here.</p>
+            <p>The daily run will send real applications across your enabled portals without asking you first. They cannot be taken back from here.</p>
             <div className="mt-5 flex justify-end gap-2.5">
               <button className="btn" onClick={close}>Cancel</button>
               <button className="btn btn-primary" onClick={() => { close(); void change({ schedule_live: true }, "The daily run will send real applications"); }}>Allow live applying</button>
@@ -356,7 +370,7 @@ function InterviewPrep({ job }: { job: Job }) {
 export function Analytics() {
   const { data } = useStore();
   const [range, setRange] = useState<"7" | "30" | "90">("90");
-  const { activity, outcomes, keywords, pipeline } = data.insights;
+  const { activity, outcomes, keywords, pipeline, portals } = data.insights;
   const sent = activity[range].reduce((sum, d) => sum + d.count, 0);
   return (
     <>
@@ -374,6 +388,11 @@ export function Analytics() {
         <Card title="Keywords that led to applications" note="Last 30 days">
           <Bars items={keywords} empty="Shows which keywords work best once you have applied." />
         </Card>
+        {portals && portals.length > 1 && (
+          <Card title="Applications by portal" note="Across all recorded applications" className="lg:col-span-3">
+            <Bars items={portals} empty="Applications will be broken down by portal." />
+          </Card>
+        )}
       </div>
     </>
   );

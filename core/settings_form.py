@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import config
+from core.portals.registry import is_implemented_portal, list_portal_catalog
 from core.schedule import is_time
 from core.secret_store import SECRET_KEYS
 
@@ -15,6 +16,7 @@ NUMBERS: dict[str, tuple[str, int, int]] = {
     "daily_cap": ("Daily limit", 1, 200),
     "resume_match_threshold": ("Minimum match", 0, 100),
     "smtp_port": ("Mail server port", 1, 65535),
+    "cross_portal_dedupe_days": ("Cross-portal duplicate window", 0, 365),
 }
 SWITCHES = ("dry_run", "headless", "enable_profile_refresh", "resume_match_filter_enabled", "sidebar_expanded", "schedule_enabled", "schedule_live")
 LISTS = ("search_queries", "target_locations")
@@ -30,16 +32,36 @@ class SettingsError(ValueError):
 
 
 def settings_view(cfg: dict[str, Any]) -> dict[str, Any]:
-    view = {key: value for key, value in cfg.items() if key in {*NUMBERS, *SWITCHES, *LISTS, *TEXTS, "freshness_unit", "candidate_profile"}}
+    view = {
+        key: value
+        for key, value in cfg.items()
+        if key in {*NUMBERS, *SWITCHES, *LISTS, *TEXTS, "freshness_unit", "candidate_profile", "enabled_portals", "portal_settings"}
+    }
     view["secrets_saved"] = {name: bool(cfg.get(name)) for name in SECRET_KEYS}
     view["model_options"] = list(config.GEMINI_MODEL_OPTIONS)
+    view["portal_catalog"] = list_portal_catalog()
+    view.setdefault("enabled_portals", ["naukri"])
+    view.setdefault("portal_settings", {})
+    view.setdefault("cross_portal_dedupe_days", 30)
     view.setdefault("sidebar_expanded", False)
     return view
 
 
+def _is_whole_number(raw: Any, low: int, high: int) -> int | None:
+    text = str(raw).strip()
+    if not (text.isascii() and text.isdecimal()):
+        return None
+    val = int(text)
+    return val if low <= val <= high else None
+
+
 def merge_settings(cfg: dict[str, Any], changes: dict[str, Any]) -> dict[str, Any]:
     """Return `cfg` with validated changes. Unknown keys are ignored; nothing is guessed."""
-    merged = {**cfg, "candidate_profile": dict(cfg.get("candidate_profile") or {})}
+    merged = {
+        **cfg,
+        "candidate_profile": dict(cfg.get("candidate_profile") or {}),
+        "portal_settings": {k: dict(v) for k, v in (cfg.get("portal_settings") or {}).items() if isinstance(v, dict)},
+    }
     errors: dict[str, str] = {}
     unit = changes.get("freshness_unit", merged.get("freshness_unit"))
     if unit not in ("days", "hours"):
@@ -49,17 +71,59 @@ def merge_settings(cfg: dict[str, Any], changes: dict[str, Any]) -> dict[str, An
     for key, (label, low, high) in NUMBERS.items():
         if key == "freshness_value" and unit == "days":
             high = 30
-        text = str(changes.get(key, merged.get(key, ""))).strip()
-        if not (text.isascii() and text.isdecimal()) or not low <= int(text) <= high:
+        default_fallback = 30 if key == "cross_portal_dedupe_days" else ""
+        val = _is_whole_number(changes.get(key, merged.get(key, default_fallback)), low, high)
+        if val is None:
             errors[key] = f"{label} must be a whole number from {low} to {high}."
         else:
-            merged[key] = int(text)
+            merged[key] = val
     for key in SWITCHES:
         if key in changes:
             merged[key] = changes[key] is True
     for key in LISTS:
         if key in changes:
             merged[key] = list(dict.fromkeys(str(item).strip() for item in changes[key] if str(item).strip()))
+    if "enabled_portals" in changes:
+        raw_portals = changes["enabled_portals"]
+        if not isinstance(raw_portals, list):
+            errors["enabled_portals"] = "Choose at least one job portal."
+        else:
+            chosen = list(dict.fromkeys(str(p).strip().lower() for p in raw_portals if str(p).strip()))
+            invalid = [p for p in chosen if not is_implemented_portal(p)]
+            if not chosen:
+                errors["enabled_portals"] = "Keep at least one job portal enabled."
+            elif invalid:
+                errors["enabled_portals"] = f"Portal not available yet: {', '.join(invalid)}."
+            else:
+                merged["enabled_portals"] = chosen
+    if "portal_settings" in changes and isinstance(changes["portal_settings"], dict):
+        known_ids = {item["id"] for item in list_portal_catalog()}
+        for pid_raw, portal_changes in changes["portal_settings"].items():
+            pid = str(pid_raw).strip().lower()
+            if pid not in known_ids or not isinstance(portal_changes, dict):
+                continue
+            entry = dict(merged["portal_settings"].get(pid) or {})
+            if "daily_cap" in portal_changes:
+                cap_val = _is_whole_number(portal_changes["daily_cap"], 1, 200)
+                if cap_val is None:
+                    errors[f"portal_settings.{pid}.daily_cap"] = f"Daily limit for {pid} must be a whole number from 1 to 200."
+                else:
+                    entry["daily_cap"] = cap_val
+            if "min_delay_seconds" in portal_changes:
+                min_val = _is_whole_number(portal_changes["min_delay_seconds"], 1, 300)
+                if min_val is None:
+                    errors[f"portal_settings.{pid}.min_delay_seconds"] = f"Minimum delay for {pid} must be 1 to 300 seconds."
+                else:
+                    entry["min_delay_seconds"] = min_val
+            if "max_delay_seconds" in portal_changes:
+                max_val = _is_whole_number(portal_changes["max_delay_seconds"], 1, 600)
+                if max_val is None:
+                    errors[f"portal_settings.{pid}.max_delay_seconds"] = f"Maximum delay for {pid} must be 1 to 600 seconds."
+                else:
+                    entry["max_delay_seconds"] = max_val
+            if "enable_profile_refresh" in portal_changes:
+                entry["enable_profile_refresh"] = portal_changes["enable_profile_refresh"] is True
+            merged["portal_settings"][pid] = entry
     for key in (*TEXTS, *SECRET_KEYS):
         if key in changes:
             merged[key] = str(changes[key] or "").strip()
