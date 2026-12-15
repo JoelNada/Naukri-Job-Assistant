@@ -7,23 +7,11 @@ from typing import Any
 from core.portals.base import DEFAULT_PORTAL_ID, JobPortal, PortalCapabilities
 from core.portals.cutshort import CutshortPortal
 from core.portals.foundit import FounditPortal
+from core.portals.indeed import IndeedPortal
 from core.portals.instahyre import InstahyrePortal
 from core.portals.naukri import NaukriPortal
 
-PLANNED_PORTALS: tuple[PortalCapabilities, ...] = (
-    PortalCapabilities(
-        id="indeed",
-        display_name="Indeed",
-        login_url="https://secure.indeed.com/auth",
-        allowed_hosts=("indeed.com", "in.indeed.com", "smartapply.indeed.com"),
-        discovery_mode="search",
-        login_mode="plain_browser",
-        supports_profile_refresh=False,
-        default_daily_cap=15,
-        default_delay_range=(20.0, 40.0),
-        implemented=False,
-    ),
-)
+PLANNED_PORTALS: tuple[PortalCapabilities, ...] = ()
 
 _REGISTRY: dict[str, JobPortal] = {}
 
@@ -52,7 +40,7 @@ def is_implemented_portal(portal_id: str) -> bool:
 
 def list_portals() -> list[JobPortal]:
     """Return all registered (implemented) portals in catalog order."""
-    order = [DEFAULT_PORTAL_ID, "foundit", "instahyre", "cutshort", *(cap.id for cap in PLANNED_PORTALS)]
+    order = [DEFAULT_PORTAL_ID, "foundit", "instahyre", "cutshort", "indeed", *(cap.id for cap in PLANNED_PORTALS)]
     ordered = [_REGISTRY[pid] for pid in order if pid in _REGISTRY]
     extras = [portal for pid, portal in _REGISTRY.items() if pid not in order]
     return [*ordered, *extras]
@@ -100,3 +88,4 @@ register_portal(NaukriPortal())
 register_portal(FounditPortal())
 register_portal(InstahyrePortal())
 register_portal(CutshortPortal())
+register_portal(IndeedPortal())

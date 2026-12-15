@@ -140,8 +140,9 @@ class TestPortalPrimitives(unittest.TestCase):
         self.assertEqual(portal_display_name("manual"), "Manual")
         catalog_ids = [item["id"] for item in list_portal_catalog()]
         self.assertEqual(catalog_ids[:5], ["naukri", "foundit", "instahyre", "cutshort", "indeed"])
+        self.assertTrue(all(is_implemented_portal(pid) for pid in catalog_ids[:5]))
         with self.assertRaises(KeyError):
-            get_portal("indeed")
+            get_portal("unknown_portal")
 
     def test_naukri_portal_adapter_metadata(self) -> None:
         portal = NaukriPortal()
@@ -210,13 +211,22 @@ class TestMultiPortalTrackerAndSettings(unittest.TestCase):
         view = settings_view(base)
         self.assertIn("portal_catalog", view)
         with self.assertRaises(SettingsError) as ctx:
-            merge_settings(base, {"enabled_portals": ["indeed"]})
+            merge_settings(base, {"enabled_portals": ["unknown_portal"]})
         self.assertIn("enabled_portals", ctx.exception.fields)
         with self.assertRaises(SettingsError):
             merge_settings(base, {"enabled_portals": []})
-        updated = merge_settings(base, {"cross_portal_dedupe_days": "14", "portal_settings": {"foundit": {"daily_cap": "20"}}})
+        updated = merge_settings(
+            base,
+            {
+                "enabled_portals": ["naukri", "foundit", "instahyre", "cutshort", "indeed"],
+                "cross_portal_dedupe_days": "14",
+                "portal_settings": {"foundit": {"daily_cap": "20"}, "indeed": {"daily_cap": "12"}},
+            },
+        )
+        self.assertEqual(updated["enabled_portals"], ["naukri", "foundit", "instahyre", "cutshort", "indeed"])
         self.assertEqual(updated["cross_portal_dedupe_days"], 14)
         self.assertEqual(updated["portal_settings"]["foundit"]["daily_cap"], 20)
+        self.assertEqual(updated["portal_settings"]["indeed"]["daily_cap"], 12)
 
 
 class TestMultiPortalRunner(unittest.TestCase):
