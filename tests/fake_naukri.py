@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -18,6 +19,7 @@ from core.questionnaire import ResolutionResult
 from core.tracker import JobTracker
 
 JOBS = [JobListing(str(i), f"Dev {i}", "Acme", "", "", f"https://www.naukri.com/job-{i}", "q") for i in (1, 2, 3)]
+left_at: list[float] = []  # when each run was done with the browser, before the browser closed
 RADIO = "<input type=radio name=a id=y><label for=y>Yes</label>"
 
 
@@ -62,7 +64,10 @@ def connected(handler=respond, solver=None):
     def routed(headless: bool = True):
         with original(headless=True) as (context, page):
             context.route("**/*", handler)
-            yield context, page
+            try:
+                yield context, page
+            finally:
+                left_at.append(time.monotonic())
 
     with (
         patch.object(runner, "open_browser", routed),
