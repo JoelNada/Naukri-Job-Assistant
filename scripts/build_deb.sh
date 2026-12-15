@@ -12,7 +12,9 @@ app=$root/opt/naukri-job-assistant
 if [ "$arch" = arm64 ]; then
     # Qt for ARM still asks for a library that only Debian 11 had. Installed here, it becomes part of the app.
     webp=libwebp6_0.6.1-2.1+deb11u2_arm64.deb
-    curl -fsSLo "/tmp/$webp" "https://security.debian.org/debian-security/pool/updates/main/libw/libwebp/$webp"
+    # Debian moves old releases to its archive, so look there too.
+    curl -fsSLo "/tmp/$webp" "https://deb.debian.org/debian/pool/main/libw/libwebp/$webp" ||
+        curl -fsSLo "/tmp/$webp" "https://archive.debian.org/debian/pool/main/libw/libwebp/$webp"
     echo "edeb260e528fecae77457a63a468e55837a98079fdd7f1e20e9813c358f8c755  /tmp/$webp" | sha256sum --check --quiet
     sudo apt-get install -y "/tmp/$webp" libopus0 libevent-2.1-7 libminizip1 libpulse0
 fi
