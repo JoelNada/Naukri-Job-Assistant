@@ -224,7 +224,8 @@ class TestMultiPortalRunner(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tracker = JobTracker(Path(tmp.name) / "applied_jobs.json")
-        self.addCleanup(unregister_portal, "foundit")
+        original = get_portal("foundit") if is_implemented_portal("foundit") else None
+        self.addCleanup(lambda: register_portal(original) if original else unregister_portal("foundit"))
 
     def test_multi_portal_run_dedupes_cross_portal_and_respects_per_portal_caps(self) -> None:
         naukri_jobs = [

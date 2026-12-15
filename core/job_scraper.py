@@ -11,15 +11,14 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 import config
 from core.browser import SessionExpiredError, SiteBlockedError, human_delay, is_access_denied, is_login_page_url
-from core.portals.base import JobListing
+from core.portals.base import (
+    EXTERNAL_APPLY_PHRASES as EXTERNAL_APPLY_PHRASES,
+    JobListing as JobListing,
+    is_external_apply_label as is_external_apply_label,
+    parse_posted_age_hours as parse_posted_age_hours,
+)
 
 logger = logging.getLogger(__name__)
-
-EXTERNAL_APPLY_PHRASES = (
-    "apply on company site",
-    "company site",
-    "apply on employer site",
-)
 
 _POSTED_FALLBACK_RE = re.compile(
     r"\b(?:just now|today|yesterday|few (?:sec|min|hour|hr)s? ago|\d+\s*\+?\s*(?:min|hr|hour|day|week|month)s?\s*ago)\b",
@@ -41,12 +40,6 @@ def extract_job_id_from_url(url: str) -> str:
         return match.group(1)
     digits = re.search(r"(\d{8,})", url)
     return digits.group(1) if digits else ""
-
-
-def is_external_apply_label(button_text: str) -> bool:
-    """Return True if a button label indicates an external company-site application."""
-    normalized = re.sub(r"\s+", " ", (button_text or "").strip().lower())
-    return any(phrase in normalized for phrase in EXTERNAL_APPLY_PHRASES)
 
 
 def build_search_url(
@@ -103,28 +96,6 @@ def _go_to_next_page(page: Page) -> bool:
         return False
     human_delay(2.5, 4.5)
     return True
-
-
-def parse_posted_age_hours(text: str) -> float | None:
-    """Return the oldest a job can be, in hours, given Naukri's posted label (None if unreadable).
-
-    Naukri rounds down to whole days, so '1 Day Ago' can mean anything up to 48 hours.
-    Labels for the current day carry no exact hour and count as fresh.
-    """
-    low = (text or "").strip().lower()
-    if re.search(r"just now|today|few (sec|min|hour|hr)", low):
-        return 0.0
-    if "yesterday" in low:
-        return 48.0
-    m = re.search(r"(\d+)\s*\+?\s*(min|hr|hour|day|week|month)", low)
-    if not m:
-        return None
-    value, unit = float(m.group(1)), m.group(2)
-    if unit == "min":
-        return value / 60.0
-    if unit in ("hr", "hour"):
-        return value
-    return (value + 1) * {"day": 24.0, "week": 168.0, "month": 720.0}[unit]
 
 
 def _scrape_cards_on_page(page: Page, query: str, max_age_hours: float | None = None) -> list[JobListing]:

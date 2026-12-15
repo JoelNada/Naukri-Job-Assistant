@@ -59,6 +59,41 @@ def make_dedupe_key(company: str, title: str) -> str:
     return f"{comp_norm}::{role_norm}"
 
 
+EXTERNAL_APPLY_PHRASES = (
+    "apply on company site",
+    "company site",
+    "apply on employer site",
+)
+
+
+def is_external_apply_label(button_text: str) -> bool:
+    """Return True if a button label indicates an external company-site application."""
+    normalized = re.sub(r"\s+", " ", (button_text or "").strip().lower())
+    return any(phrase in normalized for phrase in EXTERNAL_APPLY_PHRASES)
+
+
+def parse_posted_age_hours(text: str) -> float | None:
+    """Return the oldest a job can be, in hours, given a portal's posted label (None if unreadable).
+
+    Whole-day labels round down on job sites, so '1 Day Ago' can mean anything up to 48 hours.
+    Labels for the current day carry no exact hour and count as fresh.
+    """
+    low = (text or "").strip().lower()
+    if re.search(r"just now|today|few (sec|min|hour|hr)", low):
+        return 0.0
+    if "yesterday" in low:
+        return 48.0
+    m = re.search(r"(\d+)\s*\+?\s*(min|hr|hour|day|week|month)", low)
+    if not m:
+        return None
+    value, unit = float(m.group(1)), m.group(2)
+    if unit == "min":
+        return value / 60.0
+    if unit in ("hr", "hour"):
+        return value
+    return (value + 1) * {"day": 24.0, "week": 168.0, "month": 720.0}[unit]
+
+
 @dataclass(frozen=True)
 class PortalCapabilities:
     """Static metadata describing what a job portal supports and how it authenticates."""

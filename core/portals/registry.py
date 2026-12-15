@@ -5,21 +5,10 @@ from __future__ import annotations
 from typing import Any
 
 from core.portals.base import DEFAULT_PORTAL_ID, JobPortal, PortalCapabilities
+from core.portals.foundit import FounditPortal
 from core.portals.naukri import NaukriPortal
 
 PLANNED_PORTALS: tuple[PortalCapabilities, ...] = (
-    PortalCapabilities(
-        id="foundit",
-        display_name="Foundit",
-        login_url="https://www.foundit.in/rio/login",
-        allowed_hosts=("foundit.in",),
-        discovery_mode="search",
-        login_mode="plain_browser",
-        supports_profile_refresh=True,
-        default_daily_cap=25,
-        default_delay_range=(15.0, 30.0),
-        implemented=False,
-    ),
     PortalCapabilities(
         id="instahyre",
         display_name="Instahyre",
@@ -85,7 +74,7 @@ def is_implemented_portal(portal_id: str) -> bool:
 
 def list_portals() -> list[JobPortal]:
     """Return all registered (implemented) portals in catalog order."""
-    order = [DEFAULT_PORTAL_ID, *(cap.id for cap in PLANNED_PORTALS)]
+    order = [DEFAULT_PORTAL_ID, "foundit", *(cap.id for cap in PLANNED_PORTALS)]
     ordered = [_REGISTRY[pid] for pid in order if pid in _REGISTRY]
     extras = [portal for pid, portal in _REGISTRY.items() if pid not in order]
     return [*ordered, *extras]
@@ -128,5 +117,6 @@ def portal_display_name(portal_id: str) -> str:
     return key.capitalize()
 
 
-# Register built-in Naukri adapter on import.
+# Register built-in portal adapters on import.
 register_portal(NaukriPortal())
+register_portal(FounditPortal())
