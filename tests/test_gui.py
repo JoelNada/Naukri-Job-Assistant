@@ -44,7 +44,7 @@ class AppTestCase(unittest.TestCase):
         self.enterContext(patch.object(config, "apply_user_config", apply_without_delays))
         self.mocks = {
             name: self.enterContext(patch.object(runner, name))
-            for name in ("open_browser", "verify_session", "refresh_profile", "collect_jobs", "safe_apply_to_job", "launch_login_browser")
+            for name in ("open_browser", "verify_session", "refresh_profile", "collect_jobs", "safe_apply_to_job")
         }
         browser = self.mocks["open_browser"].return_value
         browser.__enter__.return_value = (None, None)
@@ -124,23 +124,28 @@ class TestRuns(AppTestCase):
         self.assertEqual(self.call("get_status")["message"], runner.BLOCKED_RUN_MESSAGE)
 
     def test_login_is_checked_once_the_window_closes(self) -> None:
-        login = self.mocks["launch_login_browser"].return_value
-        login.poll.return_value = None
+        page = Mock()
+        page.is_closed.return_value = False
+        page.url = runner.config.NAUKRI_LOGIN_URL
+        self.mocks["open_browser"].return_value.__enter__.return_value = (None, page)
         self.call("open_login")
         self.assertEqual(self.call("get_status")["state"], "login")
         self.assertFalse(self.api.start_run(True)["ok"], "only one task at a time")
         self.assertFalse(self.api.open_login()["ok"])
-        self.mocks["launch_login_browser"].assert_called_once()
-        login.poll.return_value = 0
+        self.mocks["open_browser"].assert_called_once_with(headless=False)
+        page.is_closed.return_value = True
         self.wait_idle()
         self.assertTrue(self.call("get_status")["setup"]["session"]["logged_in"])
 
     def test_waiting_for_login_can_be_stopped(self) -> None:
-        self.mocks["launch_login_browser"].return_value.poll.return_value = None
+        page = Mock()
+        page.is_closed.return_value = False
+        page.url = runner.config.NAUKRI_LOGIN_URL
+        self.mocks["open_browser"].return_value.__enter__.return_value = (None, page)
         self.call("open_login")
         self.call("stop_run")
         self.wait_idle()
-        self.mocks["open_browser"].assert_not_called()
+        self.mocks["verify_session"].assert_not_called()
 
 
 class TestJobs(AppTestCase):

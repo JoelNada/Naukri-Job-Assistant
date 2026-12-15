@@ -18,7 +18,6 @@ from core.browser import (
     SessionExpiredError,
     SiteBlockedError,
     is_login_page_url,
-    launch_login_browser,
     open_browser,
     verify_session,
 )
