@@ -22,7 +22,7 @@ from core.browser import find_local_browser_executable
 from core.insights import build_insights
 from core.job_scraper import JobListing
 from core.tracker import JobTracker
-from core.updates import APP_VERSION, RELEASES_URL
+from core.updates import APP_VERSION, RELEASES_URL, installer_name
 
 PAGE = Path(gui_app.__file__).parent / "ui" / "dist" / "index.html"
 
@@ -297,13 +297,22 @@ class TestVersions(AppTestCase):
         self.assertIsNone(self.check(Mock(status_code=404)))
 
     def test_download_never_leaves_the_project_releases(self) -> None:
-        name = "NaukriJobAssistant_Setup.exe"
+        name = installer_name()
         good = f"{RELEASES_URL}download/v99.0.0/{name}"
         for url, opened in ((good, good), (f"https://example.com/{name}", f"{RELEASES_URL}latest")):
             self.check(release("v99.0.0", assets=[{"name": name, "browser_download_url": url}]))
             with patch("gui_app.webbrowser.open") as browser:
                 self.call("open_update")
             browser.assert_called_once_with(opened)
+
+    def test_each_system_is_offered_its_own_file(self) -> None:
+        for system, machine, name in (
+            ("win32", "AMD64", "NaukriJobAssistant_Setup.exe"),
+            ("linux", "x86_64", "naukri-job-assistant_amd64.deb"),
+            ("linux", "aarch64", "naukri-job-assistant_arm64.deb"),
+        ):
+            with patch("core.updates.sys.platform", system), patch("core.updates.platform.machine", return_value=machine):
+                self.assertEqual(installer_name(), name)
 
     def test_failed_check_is_explained(self) -> None:
         with patch("core.updates.requests.get", side_effect=requests.ConnectionError("offline")):

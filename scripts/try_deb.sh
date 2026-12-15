@@ -5,7 +5,7 @@ export DEBIAN_FRONTEND=noninteractive
 
 apt-get update -qq
 apt-get install -y -qq "/in/naukri-job-assistant_$(dpkg --print-architecture).deb" > /dev/null
-apt-get install -y -qq xvfb xdotool imagemagick > /dev/null
+apt-get install -y -qq xvfb openbox xdotool imagemagick > /dev/null
 
 useradd --create-home tester
 cat > /home/tester/try.sh <<'END'
@@ -13,8 +13,9 @@ set -euo pipefail
 app=/opt/naukri-job-assistant/NaukriJobAssistant
 "$app" --scheduled
 export DISPLAY=:9
-Xvfb :9 -screen 0 1360x860x24 > /dev/null 2>&1 &
+Xvfb :9 -screen 0 1366x768x24 > /dev/null 2>&1 &
 sleep 2
+openbox > /dev/null 2>&1 &
 "$app" > app.log 2>&1 &
 pid=$!
 sleep 25

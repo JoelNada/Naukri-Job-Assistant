@@ -7,7 +7,7 @@ create role anon;
 create role authenticated;
 create schema auth;
 create table auth.users (id uuid primary key);
-create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.user', true), '')::uuid $$;
+create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('app.user_id', true), '')::uuid $$;
 create schema storage;
 create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
 create table storage.objects (id bigint generated always as identity, bucket_id text, name text);
@@ -34,7 +34,7 @@ exception when insufficient_privilege then return -1;
 end $$;
 
 set local role authenticated;
-set local request.user = '00000000-0000-0000-0000-00000000000a';
+set local app.user_id = '00000000-0000-0000-0000-00000000000a';
 
 do $$
 declare me constant text := '00000000-0000-0000-0000-00000000000a'; other constant text := '00000000-0000-0000-0000-00000000000b'; t text;
