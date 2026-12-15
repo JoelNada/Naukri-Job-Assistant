@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="420" viewBox="0 0 1200 420">
+<title>Naukri Job Assistant</title>
+<clipPath id="c"><rect width="1200" height="420" rx="40"/></clipPath>
+<rect width="1200" height="420" rx="40" fill="#0b1f1a"/>
+<g clip-path="url(#c)">
+  <circle cx="1130" cy="-30" r="190" fill="#f2b134" opacity="0.14"/>
+  <circle cx="40" cy="430" r="150" fill="#0d5c4a" opacity="0.35"/>
+  <path d="M0 330 C 220 290 420 380 700 330" stroke="#24463d" stroke-width="2" fill="none" stroke-dasharray="2 10" stroke-linecap="round"/>
+</g>
+<g transform="translate(72 72) scale(1.5833333333333333)">
+  <rect width="48" height="48" rx="11" fill="#0a4639"/>
+  <path d="M17 16v-2.5a3.5 3.5 0 0 1 3.5-3.5h5a3.5 3.5 0 0 1 3.5 3.5V16" stroke="#f2b134" stroke-width="3.5" fill="none"/>
+  <rect x="7" y="15.5" width="32" height="23" rx="5" fill="#f2b134"/>
+  <path d="m15.5 26 7.5 7.5L41.5 14" stroke="#0a4639" stroke-width="10" stroke-linejoin="round" stroke-linecap="round" fill="none"/>
+  <path d="m15.5 26 7.5 7.5L41.5 14" stroke="#fff" stroke-width="4.5" stroke-linejoin="round" stroke-linecap="round" fill="none"/>
+</g>
+<text x="72" y="210" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="54" font-weight="800" fill="#e8f1ed" letter-spacing="-1">Naukri Job Assistant</text>
+<text x="74" y="256" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="22" fill="#a9bdb5">Finds jobs on Naukri, checks them against your resume,</text>
+<text x="74" y="286" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="22" fill="#a9bdb5">answers the screening questions and applies for you.</text>
+<g transform="translate(74 318)">
+  <rect width="196" height="40" rx="20" fill="#f2b134"/>
+  <text x="98" y="26" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="700" fill="#0a4639">Windows desktop app</text>
+  <rect x="208" width="188" height="40" rx="20" fill="#173d34"/>
+  <text x="302" y="26" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="600" fill="#cfe9df">Runs on your own PC</text>
+</g>
+<g transform="translate(760 70)">
+  <rect width="360" height="52" rx="16" fill="#dcebe5"/>
+  <circle cx="30" cy="26" r="13" fill="#ffffff" opacity="0.9"/>
+  <text x="30" y="31" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="700" fill="#0a4639">1</text>
+  <text x="56" y="32" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="19" font-weight="700" fill="#0a4639">Search</text>
+  <text x="340" y="32" text-anchor="end" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14" fill="#0a4639" opacity="0.85">New jobs on Naukri</text>
+</g><path d="M790 122v12" stroke="#24463d" stroke-width="3" stroke-linecap="round"/><g transform="translate(760 134)">
+  <rect width="360" height="52" rx="16" fill="#dde9f5"/>
+  <circle cx="30" cy="26" r="13" fill="#ffffff" opacity="0.9"/>
+  <text x="30" y="31" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="700" fill="#265a8f">2</text>
+  <text x="56" y="32" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="19" font-weight="700" fill="#265a8f">Match</text>
+  <text x="340" y="32" text-anchor="end" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14" fill="#265a8f" opacity="0.85">Scored on your resume</text>
+</g><path d="M790 186v12" stroke="#24463d" stroke-width="3" stroke-linecap="round"/><g transform="translate(760 198)">
+  <rect width="360" height="52" rx="16" fill="#fcefcf"/>
+  <circle cx="30" cy="26" r="13" fill="#ffffff" opacity="0.9"/>
+  <text x="30" y="31" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="700" fill="#7a4b00">3</text>
+  <text x="56" y="32" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="19" font-weight="700" fill="#7a4b00">Answer</text>
+  <text x="340" y="32" text-anchor="end" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14" fill="#7a4b00" opacity="0.85">Questions, honestly</text>
+</g><path d="M790 250v12" stroke="#24463d" stroke-width="3" stroke-linecap="round"/><g transform="translate(760 262)">
+  <rect width="360" height="52" rx="16" fill="#dcebe5"/>
+  <circle cx="30" cy="26" r="13" fill="#ffffff" opacity="0.9"/>
+  <text x="30" y="31" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="700" fill="#0a4639">4</text>
+  <text x="56" y="32" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="19" font-weight="700" fill="#0a4639">Apply</text>
+  <text x="340" y="32" text-anchor="end" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14" fill="#0a4639" opacity="0.85">Within your daily cap</text>
+</g><path d="M790 314v12" stroke="#24463d" stroke-width="3" stroke-linecap="round"/><g transform="translate(760 326)">
+  <rect width="360" height="52" rx="16" fill="#0d5c4a"/>
+  <circle cx="30" cy="26" r="13" fill="#f2b134" opacity="1"/>
+  <text x="30" y="31" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="700" fill="#0a4639">5</text>
+  <text x="56" y="32" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="19" font-weight="700" fill="#ffffff">Track</text>
+  <text x="340" y="32" text-anchor="end" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14" fill="#cfe9df" opacity="0.85">Applied to offer</text>
+</g>
+</svg>

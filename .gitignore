@@ -1,0 +1,41 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+
+# Build & Installer outputs
+build/
+dist/
+dist_installer/
+
+# Interface packages
+node_modules/
+
+# Personal / Runtime Data
+.env
+profile_data.py
+data/
+logs/
+*.pdf
+*.docx
+*.log
+*.corrupt*
+
+# IDE / OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
+
+# Internal setup guides / notes
+FRIEND_SETUP_GUIDE.md
+NEW_USER_SETUP_GUIDE.md
+SETUP_GUIDE_GOOGLE_DOC.html
+SMTP_EMAIL_SETUP.md
+naukri_automation.md
+
+# Test coverage
+.coverage

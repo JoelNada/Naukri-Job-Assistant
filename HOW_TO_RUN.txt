@@ -1,0 +1,23 @@
+Job Assistant (Multi-Portal: Naukri, Foundit, Instahyre, Cutshort, Indeed)
+==========================================================================
+
+What you need on Windows:
+- Python 3.11+ (https://www.python.org/downloads/ - check "Add python.exe to PATH")
+- Google Chrome or Microsoft Edge
+
+How to start:
+1. Unzip this folder anywhere on your PC (for example: Desktop\Job-Assistant).
+2. Double-click START_APP.bat.
+   - First launch takes 1-2 minutes while it installs Python packages into a local .venv folder.
+   - Node.js is NOT required (the desktop UI is already built inside ui\dist\).
+
+First-time setup inside the app:
+1. Open Settings -> Profile and fill in your details (CTC, Notice Period, LinkedIn/GitHub URLs, Resume).
+2. (Optional) Add your own Gemini API key in Settings -> Gemini AI for resume matching and screening questions.
+3. On Dashboard -> Search & limits, pick the Job portals you want (only Naukri is on by default) and click Save.
+4. Click Log in next to each enabled portal to sign in using your own account.
+5. Keep Dry run ON for your first run to verify everything before switching to Live apply.
+
+Privacy note:
+- This zip contains no personal data, cookies, resumes, or API keys.
+- Everything you configure stays locally on your own PC under %LOCALAPPDATA%\NaukriJobAssistant.
