@@ -6,7 +6,7 @@ import { RELEASES, releasesSince } from "./whatsNew";
 
 /** Offers a newer release. It never interrupts: the rest of the app stays usable. */
 export function UpdateCard() {
-  const { status, act, tourSince } = useStore();
+  const { status, act, tourSince, info } = useStore();
   const [later, setLater] = useState("");
   const update = status.update;
   if (!update || update.version === later || tourSince) return null;
@@ -18,7 +18,7 @@ export function UpdateCard() {
         <button type="button" aria-label="Close update notice" onClick={() => setLater(update.version)} className="-m-1 rounded p-1 text-soft hover:text-ink"><X aria-hidden className="size-4" /></button>
       </div>
       {update.notes.length > 0 && <ul className="mt-2 list-disc space-y-1 pl-12 marker:text-soft">{update.notes.map((note, i) => <li key={i} className="break-words">{note}</li>)}</ul>}
-      <p className="mt-2 pl-8 text-soft">The download opens in your browser. Run the file to update. Your settings and job history stay.</p>
+      <p className="mt-2 pl-8 text-soft">The download opens in your browser. {info.windows ? "Run the file to update." : "Install it the same way as the first time."} Your settings and job history stay.</p>
       <div className="mt-3 flex justify-end gap-2.5">
         <button type="button" className="btn" onClick={() => setLater(update.version)}>Later</button>
         <button type="button" className="btn btn-primary" onClick={() => void act(api.openUpdate).then((worked) => worked && setLater(update.version))}>Download update</button>

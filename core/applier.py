@@ -18,11 +18,13 @@ from core.browser import (
     human_delay,
     is_access_denied,
     is_login_page_url,
+    is_naukri_url,
 )
 from core.job_scraper import JobListing, is_external_apply_label
-from core.questionnaire import AiLimitError, QuestionItem, QuestionnaireSolver
+from core.ai import AiLimitError
+from core.questionnaire import QuestionItem, QuestionnaireSolver
 from core.stopping import RunStopped, check_stop
-from core.resume_matcher import extract_job_description_from_page, score_resume_job_match
+from core.resume_matcher import extract_job_description_from_page
 
 logger = logging.getLogger(__name__)
 
@@ -37,15 +39,10 @@ class ApplyOutcome:
 
     status: str  # "applied", "dry_run", "skipped_external", "skipped_low_match", "skipped_unknown_question",
     # "already_applied_on_site", "unconfirmed" (clicked, but no proof it was submitted), "blocked", "failed",
-    # "ai_limit" (the user's AI key hit its limit, so the user must apply themselves)
+    # "ai_limit" (the user's AI key hit its limit, so the user must apply themselves), "ready" (from check_job)
     reason: str = ""
     match_score: int | None = None
     description: str = ""  # key skills and job description, kept for interview preparation
-
-
-def _is_naukri_url(url: str) -> bool:
-    host = (urlsplit(url or "").hostname or "").lower()
-    return host == "naukri.com" or host.endswith(".naukri.com")
 
 
 def _find_apply_button(page: Page) -> tuple[Locator | None, str]:
@@ -374,26 +371,94 @@ def _close_drawer_safely(page: Page, drawer: Locator) -> None:
         pass
 
 
+def _open_job(page: Page, job: JobListing) -> tuple[ApplyOutcome | None, Locator | None, str]:
+    """Open a job and find its Apply button. The outcome is set when there is nothing to apply to here."""
+    logger.info("Opening job %s: %s @ %s", job.job_id, job.title, job.company)
+    status_code: int | None = None
+    try:
+        resp = page.goto(job.url, wait_until="commit", timeout=20_000)
+        status_code = resp.status if resp else None
+    except Exception as nav_err:
+        err_msg = str(nav_err)
+        if "ERR_ABORTED" not in err_msg and "net::" not in err_msg:
+            raise
+        human_delay(1.5, 2.5)
+        if not is_login_page_url(page.url) and not is_naukri_url(page.url):
+            return ApplyOutcome("failed", f"Navigation aborted and landed off-Naukri: {page.url}"), None, ""
+    human_delay(2.0, 3.5)
+
+    if is_login_page_url(page.url):
+        raise SessionExpiredError("Naukri logged you out. Log in again to continue.")
+
+    if is_access_denied(page, status_code):
+        logger.warning("Naukri refused access to job %s.", job.job_id)
+        return ApplyOutcome("blocked", "Naukri refused access to this page"), None, ""
+
+    btn, btn_text = _find_apply_button(page)
+    if btn is None:
+        if _confirmation_signals(page):
+            return ApplyOutcome("already_applied_on_site", "Already applied"), None, ""
+        return ApplyOutcome("failed", "Apply button not found"), None, ""
+
+    if re.search(r"\b(login|log in|register|sign in)\b", btn_text, re.IGNORECASE):
+        raise SessionExpiredError("Naukri is asking you to log in before applying.")
+
+    if btn_text.strip().lower() == "applied":
+        return ApplyOutcome("already_applied_on_site", "Button indicates already applied"), None, ""
+
+    if is_external_apply_label(btn_text):
+        logger.info("Skipping external job %s (%s)", job.job_id, btn_text)
+        return ApplyOutcome("skipped_external", btn_text), None, ""
+
+    return None, btn, btn_text
+
+
+def _read_description(page: Page) -> str:
+    try:
+        return extract_job_description_from_page(page)
+    except Exception as exc:
+        logger.debug("Could not read the job description: %s", exc)
+        return ""
+
+
+def _tolerate_page_errors(job: JobListing, action: Callable[[], ApplyOutcome]) -> ApplyOutcome:
+    """Turn per-job errors into a failed outcome; problems that affect the whole run propagate."""
+    try:
+        return action()
+    except (SessionExpiredError, SiteBlockedError):
+        raise
+    except Exception as exc:
+        check_stop()  # Stop closes the page, which looks like a page error
+        logger.warning("Unhandled exception on job %s (%s @ %s): %s", job.job_id, job.title, job.company, exc)
+        return ApplyOutcome(status="failed", reason=str(exc)[:200])
+
+
+def check_job(page: Page, job: JobListing) -> ApplyOutcome:
+    """Read a job without clicking anything. Status "ready" means it can be applied to on Naukri."""
+
+    def check() -> ApplyOutcome:
+        early, _btn, btn_text = _open_job(page, job)
+        return early or ApplyOutcome("ready", f"Direct Apply verified ({btn_text})", description=_read_description(page))
+
+    return _tolerate_page_errors(job, check)
+
+
 def apply_to_job(
     page: Page,
     job: JobListing,
     solver: QuestionnaireSolver,
     *,
     dry_run: bool = False,
-    resume_text: str = "",
-    match_filter_enabled: bool = False,
-    match_threshold: int = 65,
+    match_score: int | None = None,
     on_submit: Callable[[], None] = lambda: None,
 ) -> ApplyOutcome:
     """Open a job listing, skip external applications, and submit internal Naukri applies.
 
+    `match_score` is the resume match already worked out for this job, kept with its result.
     `on_submit` runs just before the click that can send an application. If it fails, nothing is clicked.
     """
-    logger.info("Opening job %s: %s @ %s", job.job_id, job.title, job.company)
-
     # Listen for Naukri's application submission response (/myapply/saveApply)
     applied_network = {"applied": False}
-    current_match_score: int | None = None
     signals_before: set[str] = set()
     clicked_apply = False
     job_description = ""
@@ -422,87 +487,15 @@ def apply_to_job(
                 page.wait_for_load_state("domcontentloaded", timeout=4_000)
             except Exception:
                 pass
-        if current_match_score is not None and f"{current_match_score}%" not in reason:
-            reason = f"[{current_match_score}% Match] {reason}".strip()
-        return ApplyOutcome(status=status, reason=reason, match_score=current_match_score, description=job_description)
-
-    def ai_limit(exc: AiLimitError, what: str) -> ApplyOutcome:
-        try:
-            solver.limit_hit = str(exc)
-        except AttributeError:
-            pass
-        return settle_and_return("ai_limit", f"{exc}: could not {what}. Apply yourself from Action required.")
+        if match_score is not None:
+            reason = f"[{match_score}% Match] {reason}".strip()
+        return ApplyOutcome(status=status, reason=reason, match_score=match_score, description=job_description)
 
     try:
-        status_code: int | None = None
-        try:
-            resp = page.goto(job.url, wait_until="commit", timeout=20_000)
-            status_code = resp.status if resp else None
-        except Exception as nav_err:
-            err_msg = str(nav_err)
-            if "ERR_ABORTED" not in err_msg and "net::" not in err_msg:
-                raise
-            human_delay(1.5, 2.5)
-            if not is_login_page_url(page.url) and not _is_naukri_url(page.url):
-                return settle_and_return("failed", f"Navigation aborted and landed off-Naukri: {page.url}")
-        human_delay(2.0, 3.5)
-
-        if is_login_page_url(page.url):
-            raise SessionExpiredError("Naukri logged you out. Log in again to continue.")
-
-        if is_access_denied(page, status_code):
-            logger.warning("Naukri refused access to job %s.", job.job_id)
-            return settle_and_return("blocked", "Naukri refused access to this page")
-
-        btn, btn_text = _find_apply_button(page)
-        if btn is None:
-            if _confirmation_signals(page):
-                return settle_and_return("already_applied_on_site", "Already applied")
-            return settle_and_return("failed", "Apply button not found")
-
-        if re.search(r"\b(login|log in|register|sign in)\b", btn_text, re.IGNORECASE):
-            raise SessionExpiredError("Naukri is asking you to log in before applying.")
-
-        if btn_text.strip().lower() == "applied":
-            return settle_and_return("already_applied_on_site", "Button indicates already applied")
-
-        if is_external_apply_label(btn_text):
-            logger.info("Skipping external job %s (%s)", job.job_id, btn_text)
-            return settle_and_return("skipped_external", btn_text)
-
-        try:
-            job_description = extract_job_description_from_page(page)
-        except Exception as exc:
-            logger.debug("Could not read the job description: %s", exc)
-
-        if match_filter_enabled and resume_text.strip():
-            limit = getattr(solver, "limit_hit", "")
-            if isinstance(limit, str) and limit:
-                return ai_limit(AiLimitError(limit), "score the resume match")
-            try:
-                score, match_reason = score_resume_job_match(
-                    resume_text=resume_text,
-                    job_title=job.title,
-                    job_company=job.company,
-                    job_description=job_description,
-                )
-            except AiLimitError as exc:
-                return ai_limit(exc, "score the resume match")
-            current_match_score = score
-            if score < match_threshold:
-                logger.info(
-                    "Skipping job %s (%s @ %s): %d%% match < %d%% (%s)",
-                    job.job_id,
-                    job.title,
-                    job.company,
-                    score,
-                    match_threshold,
-                    match_reason,
-                )
-                return settle_and_return(
-                    "skipped_low_match",
-                    f"{score}% match (< {match_threshold}%) — {match_reason}",
-                )
+        early, btn, btn_text = _open_job(page, job)
+        if early or btn is None:
+            return settle_and_return(early.status, early.reason) if early else settle_and_return("failed", "Apply button not found")
+        job_description = _read_description(page)
 
         if dry_run:
             logger.info("[DRY-RUN] Verified Direct Apply button ('%s') for job %s; not clicking final submit.", btn_text, job.job_id)
@@ -516,7 +509,7 @@ def apply_to_job(
         human_delay(2.0, 3.5)
 
         # Check if redirected away from Naukri immediately after click
-        if not _is_naukri_url(page.url):
+        if not is_naukri_url(page.url):
             return settle_and_return("skipped_external", f"Redirected to external URL: {page.url}")
 
         if is_confirmed_applied():
@@ -555,7 +548,7 @@ def apply_to_job(
                 resolution = solver.solve(question)
             except AiLimitError as exc:
                 _close_drawer_safely(page, drawer)
-                return ai_limit(exc, f"answer '{question.prompt[:80]}'")
+                return settle_and_return("ai_limit", f"{exc}: could not answer '{question.prompt[:80]}'. Apply yourself from Action required.")
             if resolution.answer is None:
                 logger.warning(
                     "Safe skip on job %s due to unknown mandatory question: '%s'",
@@ -619,30 +612,14 @@ def apply_to_job(
 
 def safe_apply_to_job(
     page: Page,
-    job: "JobListing",
+    job: JobListing,
     solver: QuestionnaireSolver,
     *,
     dry_run: bool = False,
-    resume_text: str = "",
-    match_filter_enabled: bool = False,
-    match_threshold: int = 65,
+    match_score: int | None = None,
     on_submit: Callable[[], None] = lambda: None,
 ) -> ApplyOutcome:
-    """Turn per-job errors into a failed outcome; problems that affect the whole run propagate."""
-    try:
-        return apply_to_job(
-            page,
-            job,
-            solver,
-            dry_run=dry_run,
-            resume_text=resume_text,
-            match_filter_enabled=match_filter_enabled,
-            match_threshold=match_threshold,
-            on_submit=on_submit,
-        )
-    except (SessionExpiredError, SiteBlockedError):
-        raise
-    except Exception as exc:
-        check_stop()  # Stop closes the page, which looks like a page error
-        logger.warning("Unhandled exception on job %s (%s @ %s): %s", job.job_id, job.title, job.company, exc)
-        return ApplyOutcome(status="failed", reason=str(exc)[:200])
+    """Apply to a job, turning errors that concern only this job into a failed outcome."""
+    return _tolerate_page_errors(
+        job, lambda: apply_to_job(page, job, solver, dry_run=dry_run, match_score=match_score, on_submit=on_submit)
+    )

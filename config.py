@@ -146,6 +146,9 @@ def get_default_user_config() -> dict[str, Any]:
         "dry_run": bool(DRY_RUN),
         "headless": False,
         "enable_profile_refresh": bool(ENABLE_PROFILE_REFRESH),
+        "schedule_enabled": False,
+        "schedule_time": "10:00",
+        "schedule_live": False,  # live applying on a schedule is always the user's own choice
         "local_browser_path": LOCAL_BROWSER_PATH,
         "resume_path": str(RESUME_PATH) if RESUME_PATH.exists() else "",
         "resume_match_filter_enabled": bool(RESUME_MATCH_FILTER_ENABLED),

@@ -14,6 +14,7 @@ import subprocess
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
+from urllib.parse import urlsplit
 
 from playwright.sync_api import BrowserContext, Page, sync_playwright
 
@@ -216,6 +217,12 @@ def is_login_page_url(url: str) -> bool:
     """Return True if the URL indicates Naukri's login wall."""
     lowered = (url or "").lower()
     return "/nlogin" in lowered or "login" in lowered.split("?")[0].rstrip("/").split("/")[-1:]
+
+
+def is_naukri_url(url: str) -> bool:
+    """Return True for a page on Naukri itself, not one that only mentions it, like Google's sign-in page."""
+    host = (urlsplit(url or "").hostname or "").lower()
+    return host == "naukri.com" or host.endswith(".naukri.com")
 
 
 def is_access_denied(page: Page, status: int | None = None) -> bool:

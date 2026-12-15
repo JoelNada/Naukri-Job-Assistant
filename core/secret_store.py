@@ -1,14 +1,16 @@
-"""Keeps API keys and passwords in the OS credential store (Windows Credential Manager)."""
+"""Keeps API keys and passwords in the system's own store: Windows Credential Manager, or the keyring on Linux."""
 
 from __future__ import annotations
 
 import logging
+import sys
 
 import keyring
 
 logger = logging.getLogger(__name__)
 
 SERVICE_NAME = "NaukriJobAssistant"
+STORE_NAME = "Windows Credential Manager" if sys.platform == "win32" else "your system keyring"
 SECRET_KEYS = ("gemini_api_key", "smtp_password")
 
 

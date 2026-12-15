@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import requests
+from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import expect, sync_playwright
 
 import config
@@ -22,7 +23,7 @@ from core.browser import find_local_browser_executable
 from core.insights import build_insights
 from core.job_scraper import JobListing
 from core.tracker import JobTracker
-from core.updates import APP_VERSION, RELEASES_URL
+from core.updates import APP_VERSION, RELEASES_URL, installer_name
 
 PAGE = Path(gui_app.__file__).parent / "ui" / "dist" / "index.html"
 
@@ -44,7 +45,7 @@ class AppTestCase(unittest.TestCase):
         self.enterContext(patch.object(config, "apply_user_config", apply_without_delays))
         self.mocks = {
             name: self.enterContext(patch.object(runner, name))
-            for name in ("open_browser", "verify_session", "refresh_profile", "collect_jobs", "safe_apply_to_job")
+            for name in ("open_browser", "verify_session", "refresh_profile", "collect_jobs", "check_job", "safe_apply_to_job")
         }
         browser = self.mocks["open_browser"].return_value
         browser.__enter__.return_value = (None, None)
@@ -123,25 +124,33 @@ class TestRuns(AppTestCase):
         self.assertEqual(self.mocks["safe_apply_to_job"].call_count, runner.BLOCKED_STREAK_LIMIT)
         self.assertEqual(self.call("get_status")["message"], runner.BLOCKED_RUN_MESSAGE)
 
-    def test_login_is_checked_once_the_window_closes(self) -> None:
-        page = Mock()
-        page.is_closed.return_value = False
-        page.url = runner.config.NAUKRI_LOGIN_URL
+    def login_page(self) -> Mock:
+        # Google's own address mentions Naukri, but it is not a finished login.
+        page = Mock(url="https://accounts.google.com/signin?continue=https://www.naukri.com/")
+        page.wait_for_timeout.side_effect = lambda ms: time.sleep(ms / 20_000)
         self.mocks["open_browser"].return_value.__enter__.return_value = (None, page)
+        return page
+
+    def test_login_is_checked_once_it_is_finished(self) -> None:
+        page = self.login_page()
         self.call("open_login")
         self.assertEqual(self.call("get_status")["state"], "login")
         self.assertFalse(self.api.start_run(True)["ok"], "only one task at a time")
         self.assertFalse(self.api.open_login()["ok"])
         self.mocks["open_browser"].assert_called_once_with(headless=False)
-        page.is_closed.return_value = True
+        page.url = "https://www.naukri.com/mnjuser/homepage"
+        self.wait_idle()
+        self.assertTrue(self.call("get_status")["setup"]["session"]["logged_in"])
+
+    def test_login_is_checked_once_the_window_closes(self) -> None:
+        page = self.login_page()
+        self.call("open_login")
+        page.wait_for_timeout.side_effect = PlaywrightError("Target page, context or browser has been closed")
         self.wait_idle()
         self.assertTrue(self.call("get_status")["setup"]["session"]["logged_in"])
 
     def test_waiting_for_login_can_be_stopped(self) -> None:
-        page = Mock()
-        page.is_closed.return_value = False
-        page.url = runner.config.NAUKRI_LOGIN_URL
-        self.mocks["open_browser"].return_value.__enter__.return_value = (None, page)
+        self.login_page()
         self.call("open_login")
         self.call("stop_run")
         self.wait_idle()
@@ -296,13 +305,22 @@ class TestVersions(AppTestCase):
         self.assertIsNone(self.check(Mock(status_code=404)))
 
     def test_download_never_leaves_the_project_releases(self) -> None:
-        name = "NaukriJobAssistant_Setup.exe"
+        name = installer_name()
         good = f"{RELEASES_URL}download/v99.0.0/{name}"
         for url, opened in ((good, good), (f"https://example.com/{name}", f"{RELEASES_URL}latest")):
             self.check(release("v99.0.0", assets=[{"name": name, "browser_download_url": url}]))
             with patch("gui_app.webbrowser.open") as browser:
                 self.call("open_update")
             browser.assert_called_once_with(opened)
+
+    def test_each_system_is_offered_its_own_file(self) -> None:
+        for system, machine, name in (
+            ("win32", "AMD64", "NaukriJobAssistant_Setup.exe"),
+            ("linux", "x86_64", "naukri-job-assistant_amd64.deb"),
+            ("linux", "aarch64", "naukri-job-assistant_arm64.deb"),
+        ):
+            with patch("core.updates.sys.platform", system), patch("core.updates.platform.machine", return_value=machine):
+                self.assertEqual(installer_name(), name)
 
     def test_failed_check_is_explained(self) -> None:
         with patch("core.updates.requests.get", side_effect=requests.ConnectionError("offline")):
@@ -378,8 +396,8 @@ class TestInterface(AppTestCase):
         expect(self.page.get_by_role("button", name="Show me")).to_be_focused()
         self.click("Show me")
         tour = self.page.get_by_role("dialog")
-        for step in range(1, 7):
-            expect(tour.get_by_text(f"{step} of 6")).to_be_visible()
+        for step in range(1, 9):
+            expect(tour.get_by_text(f"{step} of 8")).to_be_visible()
             self.page.wait_for_timeout(700)
             # The highlight must sit on a real section, and the top bar must stay in place.
             light, card = (self.page.locator(name).bounding_box() for name in (".tour-light", ".tour-card"))
@@ -387,7 +405,7 @@ class TestInterface(AppTestCase):
             self.assertEqual(self.page.locator("header").first.bounding_box()["y"], 0, step)
             self.assertGreaterEqual(card["x"], 0)
             self.assertLessEqual(card["y"] + card["height"], 940)
-            self.click("Next" if step < 6 else "Done")
+            self.click("Next" if step < 8 else "Done")
         expect(tour).to_have_count(0)
         expect(self.page.get_by_role("heading", name="Automation control")).to_be_visible()
         self.page.wait_for_timeout(300)

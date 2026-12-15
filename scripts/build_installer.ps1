@@ -26,15 +26,14 @@ if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }
 Write-Host "3. Checking for Inno Setup (ISCC.exe)..." -ForegroundColor Cyan
 $iscc = Get-Command iscc -ErrorAction SilentlyContinue
 if (-not $iscc) {
-    $defaultIscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
-    if (Test-Path $defaultIscc) {
-        $iscc = $defaultIscc
-    }
+    $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" |
+        Where-Object { Test-Path $_ } | Select-Object -First 1
 }
 
 if ($iscc) {
     Write-Host "Compiling Windows installer (NaukriJobAssistant_Setup.exe)..." -ForegroundColor Green
     & $iscc installer.iss
+    if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
     Write-Host "Installer created in dist_installer\NaukriJobAssistant_Setup.exe" -ForegroundColor Green
 } else {
     Write-Host "Inno Setup (ISCC.exe) not found. Portable app is ready in dist\NaukriJobAssistant\NaukriJobAssistant.exe" -ForegroundColor Yellow

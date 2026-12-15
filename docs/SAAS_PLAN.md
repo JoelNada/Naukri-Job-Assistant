@@ -20,7 +20,7 @@ Keys never leave the PC, so a breach of the cloud database cannot expose them or
    publishable (anon) key. Never put the service role key in the app.
 2. **Apply the schema.** `supabase/migrations/0001_accounts_and_history.sql`. Every table is private to its
    owner through row level security; checked on Postgres 16: a second user sees none of the first user's rows,
-   cannot write rows for them, and cannot change their own plan.
+   cannot write rows for them, and cannot change their own plan (it is in its own table, `subscriptions`, which they can only read).
 3. **Sign-in in the app.** Supabase Auth with email magic link and Google. The app opens the system browser
    (PKCE flow) and receives the session on a localhost redirect. The refresh token goes in Credential Manager,
    like the other secrets. Settings page gets "Signed in as ..." and Sign out.

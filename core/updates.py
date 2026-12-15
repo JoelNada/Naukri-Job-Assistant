@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import platform
 import re
 import sys
 import threading
@@ -17,7 +18,16 @@ logger = logging.getLogger(__name__)
 REPOSITORY = "JoelNada/Naukri-Job-Assistant"
 LATEST_RELEASE_API = f"https://api.github.com/repos/{REPOSITORY}/releases/latest"
 RELEASES_URL = f"https://github.com/{REPOSITORY}/releases/"
-INSTALLER_NAME = "NaukriJobAssistant_Setup.exe"
+
+
+def installer_name() -> str:
+    """Return the release file that installs this app on this computer."""
+    if sys.platform == "win32":
+        return "NaukriJobAssistant_Setup.exe"
+    arch = "arm64" if platform.machine().lower() in ("aarch64", "arm64") else "amd64"
+    return f"naukri-job-assistant_{arch}.deb"
+
+
 CHECK_EVERY_SECONDS = 6 * 60 * 60
 
 # Releases before this one did not record which version the user had.
@@ -89,7 +99,7 @@ class UpdateChecker:
         """Prefer the installer itself. Only ever return an address inside this project's releases."""
         for asset in release.get("assets") or []:
             url = str(asset.get("browser_download_url") or "")
-            if asset.get("name") == INSTALLER_NAME and url.startswith(RELEASES_URL + "download/"):
+            if asset.get("name") == installer_name() and url.startswith(RELEASES_URL + "download/"):
                 return url
         return RELEASES_URL + "latest"
 
