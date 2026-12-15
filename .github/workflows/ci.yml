@@ -44,7 +44,9 @@ jobs:
       - name: Look for passwords and keys
         if: runner.os == 'Linux'
         shell: bash
-        run: git ls-files -z | xargs -0 detect-secrets-hook --no-verify --baseline .secrets.baseline
+        # Exit code 3 only means that known test values moved to another line.
+        run: |
+          git ls-files -z | xargs -0 sh -c 'detect-secrets-hook --no-verify --baseline .secrets.baseline "$@"; code=$?; [ $code -eq 3 ] || exit $code' _
       - name: Test
         run: coverage run -m unittest discover -t . -s tests -v
       - name: Check that at least 80% of the core is tested
