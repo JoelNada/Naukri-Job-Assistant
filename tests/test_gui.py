@@ -45,6 +45,7 @@ class AppTestCase(unittest.TestCase):
         self.mocks = {
             name: self.enterContext(patch.object(runner, name))
             for name in ("open_browser", "verify_session", "refresh_profile", "collect_jobs", "check_job", "safe_apply_to_job")
+            for name in ("open_browser", "verify_session", "refresh_profile", "collect_jobs", "safe_apply_to_job")
         }
         browser = self.mocks["open_browser"].return_value
         browser.__enter__.return_value = (None, None)
@@ -132,17 +133,28 @@ class TestRuns(AppTestCase):
 
     def test_login_is_checked_once_it_is_finished(self) -> None:
         page = self.login_page()
+    def test_login_is_checked_once_the_window_closes(self) -> None:
+        page = Mock()
+        page.is_closed.return_value = False
+        page.url = runner.config.NAUKRI_LOGIN_URL
+        self.mocks["open_browser"].return_value.__enter__.return_value = (None, page)
         self.call("open_login")
         self.assertEqual(self.call("get_status")["state"], "login")
         self.assertFalse(self.api.start_run(True)["ok"], "only one task at a time")
         self.assertFalse(self.api.open_login()["ok"])
         self.mocks["open_browser"].assert_called_once()
         page.url = "https://www.naukri.com/mnjuser/homepage"
+        self.mocks["open_browser"].assert_called_once_with(headless=False)
+        page.is_closed.return_value = True
         self.wait_idle()
         self.assertTrue(self.call("get_status")["setup"]["session"]["logged_in"])
 
     def test_waiting_for_login_can_be_stopped(self) -> None:
         self.login_page()
+        page = Mock()
+        page.is_closed.return_value = False
+        page.url = runner.config.NAUKRI_LOGIN_URL
+        self.mocks["open_browser"].return_value.__enter__.return_value = (None, page)
         self.call("open_login")
         self.call("stop_run")
         self.wait_idle()
