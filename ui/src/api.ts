@@ -197,7 +197,7 @@ export const api = {
   checkForUpdates: () => call<string>("check_for_updates"),
   openUpdate: () => call<null>("open_update"),
   log: () => call<string[]>("get_log"),
-  startRun: (dryRun: boolean) => call<null>("start_run", dryRun),
+  startRun: (dryRun: boolean, portals?: string[]) => call<null>("start_run", dryRun, portals ?? null),
   stopRun: () => call<null>("stop_run"),
   openLogin: (portalId = "naukri") => call<null>("open_login", portalId),
   checkLogin: (portalId = "naukri") => call<null>("check_login", portalId),

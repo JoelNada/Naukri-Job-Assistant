@@ -61,6 +61,16 @@ def _enabled_portals() -> list[JobPortal]:
     return [get_portal(pid) for pid in chosen] if chosen else [get_portal(DEFAULT_PORTAL_ID)]
 
 
+def _resolve_portals(portal_ids: list[str] | None = None) -> list[JobPortal]:
+    """Resolve an explicit list of portal IDs (or default to enabled portals)."""
+    if portal_ids is None:
+        return _enabled_portals()
+    chosen = list(dict.fromkeys(str(pid).strip().lower() for pid in portal_ids if is_implemented_portal(str(pid))))
+    if not chosen:
+        raise ValueError("Choose at least one available job portal to run.")
+    return [get_portal(pid) for pid in chosen]
+
+
 def _portal_limits(portal: JobPortal, *, default_refresh: bool | None = None) -> dict[str, Any]:
     cap = portal.capabilities
     return config.get_portal_limits(
@@ -105,19 +115,20 @@ class AutomationRunner:
         self._lock = threading.Lock()
 
     # ── Control ───────────────────────────────────────────────────────────────
-    def start(self, dry_run: bool) -> None:
-        portals = _enabled_portals()
-        if any(p.capabilities.discovery_mode != "feed" for p in portals) and not config.SEARCH_QUERIES:
+    def start(self, dry_run: bool, portals: list[str] | None = None) -> None:
+        selected = _resolve_portals(portals)
+        selected_ids = [p.capabilities.id for p in selected]
+        if any(p.capabilities.discovery_mode != "feed" for p in selected) and not config.SEARCH_QUERIES:
             raise ValueError("Add at least one job keyword under Search & limits first.")
         if not dry_run:
-            total_cap = sum(_portal_limits(p)["daily_cap"] for p in portals)
+            total_cap = sum(_portal_limits(p)["daily_cap"] for p in selected)
             total_remaining = sum(
                 self.tracker.remaining_daily_quota(_portal_limits(p)["daily_cap"], platform=p.capabilities.id)
-                for p in portals
+                for p in selected
             )
             if total_remaining <= 0:
                 raise ValueError(f"You have reached today's limit of {total_cap} applications.")
-        self._launch("running", lambda: self._run(dry_run))
+        self._launch("running", lambda: self._run(dry_run, portals=selected_ids))
 
     def stop(self) -> None:
         if self.state == "login":
@@ -241,24 +252,41 @@ class AutomationRunner:
         self.note("success", f"Connected to {target.capabilities.display_name}")
 
     # ── The run ───────────────────────────────────────────────────────────────
-    def run_here(self, dry_run: bool, *, limit: int | None = None, headless: bool | None = None, refresh: bool | None = None) -> None:
+    def run_here(
+        self,
+        dry_run: bool,
+        *,
+        limit: int | None = None,
+        headless: bool | None = None,
+        refresh: bool | None = None,
+        portals: list[str] | None = None,
+    ) -> None:
         """Do one run and wait for it, for the command line and scheduled runs. `error` says if it failed."""
         self.message = ""
         self.error = None
         self.state = "running"
-        self._guard(lambda: self._run(dry_run, limit=limit, headless=headless, refresh=refresh))
+        self._guard(lambda: self._run(dry_run, limit=limit, headless=headless, refresh=refresh, portals=portals))
 
     def wait_for_summary(self, seconds: float = 60.0) -> None:
         """Let the summary finish sending before the program ends."""
         if self._summary:
             self._summary.join(seconds)
 
-    def _run(self, dry_run: bool, *, limit: int | None = None, headless: bool | None = None, refresh: bool | None = None) -> None:
+    def _run(
+        self,
+        dry_run: bool,
+        *,
+        limit: int | None = None,
+        headless: bool | None = None,
+        refresh: bool | None = None,
+        portals: list[str] | None = None,
+    ) -> None:
         self.dry_run = dry_run
         self.counts = Counter()
         self.scanned = 0
         self._started = datetime.now().isoformat(timespec="seconds")
-        self._portals_run = [p.capabilities.id for p in _enabled_portals()]
+        selected = _resolve_portals(portals)
+        self._portals_run = [p.capabilities.id for p in selected]
         status = "failed"
         self.note("info", f"Run started ({'dry run' if dry_run else 'live apply'})")
         logger.info("=== Run started (dry_run=%s, portals=%s) ===", dry_run, self._portals_run)
@@ -272,6 +300,7 @@ class AutomationRunner:
                 limit=limit,
                 headless=config.HEADLESS if headless is None else headless,
                 refresh=config.ENABLE_PROFILE_REFRESH if refresh is None else refresh,
+                portals=selected,
             )
             status = "stopped" if self.stop_event.is_set() else "completed"
         except SessionExpiredError:
@@ -306,8 +335,16 @@ class AutomationRunner:
             "portals": list(self._portals_run),
         }
 
-    def _search_and_apply(self, dry_run: bool, *, limit: int | None, headless: bool, refresh: bool) -> None:
-        portals = _enabled_portals()
+    def _search_and_apply(
+        self,
+        dry_run: bool,
+        *,
+        limit: int | None,
+        headless: bool,
+        refresh: bool,
+        portals: list[JobPortal] | None = None,
+    ) -> None:
+        selected = portals if portals is not None else _enabled_portals()
         search_cfg = SearchConfig.from_config()
         resume_text = extract_resume_text(config.RESUME_PATH) or build_candidate_context("")
         match_filter = config.RESUME_MATCH_FILTER_ENABLED
@@ -316,14 +353,14 @@ class AutomationRunner:
             self.note("error", "Resume match is off for this run: no readable resume or profile details")
         solver = QuestionnaireSolver()
 
-        with open_browser(headless=headless) as (_context, page):
+        with open_browser(headless=headless) as (context, page):
             # Holding the browser profile proves no other run is active.
             self.tracker.recover_interrupted()
             self.tracker.begin_run(self._progress())
             self._page = page
             remaining_override = limit
-            multi = len(portals) > 1
-            for portal in portals:
+            multi = len(selected) > 1
+            for portal in selected:
                 check_stop()
                 limits = _portal_limits(portal, default_refresh=refresh)
                 pid = portal.capabilities.id
@@ -357,6 +394,19 @@ class AutomationRunner:
                         self.tracker.set_session(False, platform=pid)
                     logger.warning("Stopping %s leg early: %s", portal.capabilities.display_name, exc)
                     self.note("error", f"{portal.capabilities.display_name}: {exc}")
+                    continue
+                except PlaywrightError as exc:
+                    if not multi or self.stop_event.is_set():
+                        raise
+                    logger.warning("Skipping %s after browser tab closed or failed: %s", portal.capabilities.display_name, exc)
+                    self.note("error", f"Skipped {portal.capabilities.display_name}: browser tab closed or failed.")
+                    try:
+                        if getattr(page, "is_closed", lambda: False)() and context is not None:
+                            page = context.new_page()
+                            self._page = page
+                    except Exception:
+                        # Entire browser was closed by the user; stop cleanly.
+                        raise exc
                     continue
 
                 used_here = sum(self.counts[s] for s in (*CAP_STATUSES, "dry_run")) - before_done

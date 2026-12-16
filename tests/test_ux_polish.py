@@ -222,5 +222,91 @@ class TestMultiPortalCliLogin(unittest.TestCase):
             self.assertTrue(tracker.get_session("foundit")["logged_in"])
 
 
+class TestPerPortalRunAndTabIsolation(unittest.TestCase):
+    def test_explicit_portals_arg_runs_only_selected_portal(self) -> None:
+        from core.portals.registry import get_portal, register_portal
+        from tests.test_portals import FakeSecondPortal
+
+        original = get_portal("foundit")
+        self.addCleanup(lambda: register_portal(original))
+        fake_foundit = FakeSecondPortal(
+            "foundit",
+            jobs=[JobListing("777", "React Dev", "Swiggy", "", "", "https://www.foundit.in/777", "React", platform="foundit")],
+        )
+        register_portal(fake_foundit)
+
+        with tempfile.TemporaryDirectory() as folder:
+            tracker = JobTracker(Path(folder) / "applied_jobs.json")
+            fake_ctx = MagicMock()
+            fake_ctx.__enter__.return_value = (MagicMock(), MagicMock())
+            fake_ctx.__exit__.return_value = False
+            naukri_collect = MagicMock(return_value=[])
+            automation = runner.AutomationRunner(tracker)
+            with (
+                patch.object(runner, "open_browser", return_value=fake_ctx),
+                patch.object(runner, "collect_jobs", naukri_collect),
+                patch.multiple(
+                    config,
+                    ENABLED_PORTALS=["naukri", "foundit"],
+                    ENABLE_PROFILE_REFRESH=False,
+                    RESUME_MATCH_FILTER_ENABLED=False,
+                    MIN_DELAY_SECONDS=0.0,
+                    MAX_DELAY_SECONDS=0.0,
+                    SMTP_USER="",
+                ),
+            ):
+                automation.run_here(dry_run=False, portals=["foundit"])
+
+            self.assertIsNone(automation.error)
+            naukri_collect.assert_not_called()
+            self.assertEqual(tracker.get_job("foundit:777")["status"], "applied")
+
+    def test_closing_tab_on_one_portal_continues_remaining_portals(self) -> None:
+        from playwright.sync_api import Error as PlaywrightError
+
+        from core.portals.registry import get_portal, register_portal
+        from tests.test_portals import FakeSecondPortal
+
+        original = get_portal("foundit")
+        self.addCleanup(lambda: register_portal(original))
+        broken_foundit = FakeSecondPortal("foundit", raise_on_collect=PlaywrightError("Target page closed"))
+        register_portal(broken_foundit)
+
+        with tempfile.TemporaryDirectory() as folder:
+            tracker = JobTracker(Path(folder) / "applied_jobs.json")
+            closed_page = MagicMock()
+            closed_page.is_closed.return_value = True
+            fresh_page = MagicMock()
+            fresh_page.is_closed.return_value = False
+            browser_context = MagicMock()
+            browser_context.new_page.return_value = fresh_page
+            fake_ctx = MagicMock()
+            fake_ctx.__enter__.return_value = (browser_context, closed_page)
+            fake_ctx.__exit__.return_value = False
+            naukri_jobs = [JobListing("501", "React Dev", "Zerodha", "", "", "https://www.naukri.com/501", "React")]
+            automation = runner.AutomationRunner(tracker)
+            with (
+                patch.object(runner, "open_browser", return_value=fake_ctx),
+                patch.object(runner, "verify_session", return_value=True),
+                patch.object(runner, "refresh_profile", return_value=True),
+                patch.object(runner, "collect_jobs", return_value=naukri_jobs),
+                patch.object(runner, "safe_apply_to_job", return_value=ApplyOutcome("applied", "ok")),
+                patch.multiple(
+                    config,
+                    ENABLED_PORTALS=["foundit", "naukri"],
+                    ENABLE_PROFILE_REFRESH=False,
+                    RESUME_MATCH_FILTER_ENABLED=False,
+                    MIN_DELAY_SECONDS=0.0,
+                    MAX_DELAY_SECONDS=0.0,
+                    SMTP_USER="",
+                ),
+            ):
+                automation.run_here(dry_run=False)
+
+            self.assertIsNone(automation.error)
+            browser_context.new_page.assert_called_once()
+            self.assertEqual(tracker.get_job("501")["status"], "applied")
+
+
 if __name__ == "__main__":
     unittest.main()
