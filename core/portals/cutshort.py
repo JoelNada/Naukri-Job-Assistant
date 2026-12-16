@@ -233,7 +233,7 @@ def _extract_description(page: Page) -> str:
         return ""
 
 
-def extract_job_description_from_page(page: Page, max_chars: int = 5000) -> str:
+def extract_job_description_from_page(page: Page, max_chars: int = 4000) -> str:
     """Extract key skills (on the first line, when shown) and description from a Cutshort job page."""
     skills = _extract_key_skills(page)
     prefix = f"{KEY_SKILLS_PREFIX}{', '.join(skills)}\n" if skills else ""

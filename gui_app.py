@@ -238,9 +238,9 @@ class Api:
 
     # ── Automation ────────────────────────────────────────────────────────────
     @_bridge
-    def start_run(self, dry_run: bool) -> None:
+    def start_run(self, dry_run: bool, portals: list[str] | None = None) -> None:
         # Anything but an explicit False is a dry run.
-        self._runner.start(dry_run is not False)
+        self._runner.start(dry_run is not False, portals=portals)
 
     @_bridge
     def stop_run(self) -> None:

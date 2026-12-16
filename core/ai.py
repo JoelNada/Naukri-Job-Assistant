@@ -80,15 +80,7 @@ class Gate:
         if allowed and int(allowed[1]) > 0:
             self._gap = 60 / int(allowed[1])
 
-    def send(
-        self,
-        client: Any,
-        contents: Any,
-        model: str = "",
-        *,
-        in_run: bool = True,
-        generation_config: Any = None,
-    ) -> str:
+    def send(self, client: Any, contents: Any, model: str = "", *, in_run: bool = True) -> str:
         """Return Gemini's reply. `in_run` requests end at once when the user presses Stop.
 
         Raises AiLimitError when the key is used up, and the original error for anything else.
@@ -104,13 +96,7 @@ class Gate:
                 wait(rest)
 
             def ask() -> Any:
-                kwargs: dict[str, Any] = {
-                    "model": model or config.GEMINI_MODEL or DEFAULT_MODEL,
-                    "contents": contents,
-                }
-                if generation_config is not None:
-                    kwargs["config"] = generation_config
-                return client.models.generate_content(**kwargs)
+                return client.models.generate_content(model=model or config.GEMINI_MODEL or DEFAULT_MODEL, contents=contents)
 
             try:
                 return ((interruptible(ask) if in_run else ask()).text or "").strip()
