@@ -35,7 +35,7 @@ CROSS_PORTAL_DEDUPE_STAGES = {"applied", "under_review", "interview", "offer"}
 # Where an application stands. The app sets "applied"; the user moves jobs through the rest.
 STAGES = ("saved", "applied", "under_review", "interview", "offer", "rejected")
 APPLIED_STATUSES = {"applied", "already_applied_on_site"}
-USER_FIELDS = ("stage", "stages", "interview_at", "manual", "prep")
+USER_FIELDS = ("stage", "stages", "interview_at", "manual", "prep", "dismissed")
 MAX_DESCRIPTION = 4000
 MAX_RUN_HISTORY = 200
 SCORES_KEPT_DAYS = 60
@@ -406,6 +406,19 @@ class JobTracker:
         key = self._lookup_key(job_id, platform)
         record = self.data["jobs"].get(key)
         return dict(record) if record else None
+
+    @_synced
+    def set_dismissed(self, job_id: str, dismissed: bool = True) -> None:
+        """Mark a job as dismissed from Action Required while keeping it in history."""
+        key = self._lookup_key(job_id)
+        record = self.data["jobs"].get(key)
+        if record is None:
+            raise ValueError("That job is no longer in your history.")
+        if dismissed:
+            record["dismissed"] = True
+        else:
+            record.pop("dismissed", None)
+        self.save()
 
     @_synced
     def set_stage(self, job_id: str, stage: str, interview_at: str | None = None) -> None:

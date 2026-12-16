@@ -18,6 +18,7 @@ STATUS_LABELS = {
     "skipped_low_match": "Low match",
     "skipped_unknown_question": "Unknown question",
     "skipped_cross_portal_duplicate": "Duplicate (other portal)",
+    "skipped_filtered": "Filtered out",
     "ai_limit": "AI limit reached",
     "blocked": "Blocked by portal",
     "failed": "Failed",

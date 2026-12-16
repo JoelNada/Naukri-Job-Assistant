@@ -104,16 +104,29 @@ export function Applications() {
 export function Discover() {
   const { data, act, go } = useStore();
   const [search, setSearch] = useState("");
-  const open = data.jobs.filter((job) => (!job.stage || job.stage === "saved") && job.status !== "unconfirmed" && matches(job, search));
+  const open = data.jobs.filter((job) => !job.dismissed && (!job.stage || job.stage === "saved") && job.status !== "unconfirmed" && matches(job, search));
+  const unknownQ = open.filter((job) => job.status === "skipped_unknown_question");
+  const blocked = open.filter((job) => job.status === "blocked");
   const limited = open.filter((job) => job.status === "ai_limit");
   const external = open.filter((job) => job.status === "skipped_external");
-  const others = open.filter((job) => job.status !== "skipped_external" && job.status !== "ai_limit");
+  const handled = new Set(["skipped_unknown_question", "blocked", "ai_limit", "skipped_external"]);
+  const others = open.filter((job) => !handled.has(job.status));
   return (
     <>
-      <PageHead title="Action required" note="Jobs the automation could not finish, and why. Apply to these yourself.">
+      <PageHead title="Action required" note="Jobs the automation could not finish, and why. Answer once or apply yourself.">
         <input aria-label="Search these jobs" type="search" placeholder="Search title or company" value={search} onChange={(e) => setSearch(e.target.value)} className="field w-64" />
       </PageHead>
       <div className="grid gap-4">
+        {unknownQ.length > 0 && (
+          <Card title={`${plural(unknownQ.length, "job")} skipped on an unknown question`} note="Type the answer once to save it for future runs, or apply yourself." className="border-brand/40 bg-brand-tint/35">
+            <UnknownQuestionJobs key={search} jobs={unknownQ} act={act} />
+          </Card>
+        )}
+        {blocked.length > 0 && (
+          <Card title={`${plural(blocked.length, "job")} needed verification on the portal`} note="The portal asked for a human check (such as Cloudflare/CAPTCHA). Open it in your browser, then click I applied." className="border-marigold bg-marigold-tint/60">
+            <ManualJobs key={search} jobs={blocked} act={act} openLabel={(job) => `Apply on ${job.platformLabel || "portal"}`} showReason />
+          </Card>
+        )}
         {limited.length > 0 && (
           <Card title={`${plural(limited.length, "job")} stopped at your Gemini API limit`} note="The automation needed AI for these and your key ran out of requests. Apply yourself, or leave them: the next run tries again." className="border-marigold bg-marigold-tint">
             <ManualJobs key={search} jobs={limited} act={act} openLabel={(job) => `Apply on ${job.platformLabel || "portal"}`} showReason />
@@ -129,6 +142,56 @@ export function Discover() {
         </Card>
       </div>
     </>
+  );
+}
+
+const extractQuestion = (reason: string) => reason.replace(/^(?:\[\d+%\s*Match\]\s*)?Unknown question:\s*/i, "").trim();
+
+function UnknownQuestionJobs({ jobs, act }: { jobs: Job[]; act: ReturnType<typeof useStore>["act"] }) {
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  return (
+    <ul>
+      {jobs.slice(0, 10).map((job) => {
+        const question = extractQuestion(job.reason || "");
+        const value = answers[job.id] ?? "";
+        return (
+          <li key={job.id} className="space-y-2 border-b border-line/70 py-3 last:border-0">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="min-w-0 flex-1 basis-44">
+                <p className="truncate font-medium">{job.title}</p>
+                <p className="truncate text-sm text-soft">
+                  {job.company}, found {longDate(job.seenOn)}
+                  {job.platformLabel ? ` · ${job.platformLabel}` : ""}
+                </p>
+                {question && <p className="mt-0.5 text-sm font-medium text-ink">Question: {question}</p>}
+              </div>
+              <button className="btn" disabled={!job.hasLink} onClick={() => void act(() => api.openJob(job.id))}><ExternalLink aria-hidden className="size-4" />Apply on {job.platformLabel || "portal"}</button>
+              <button className="btn" onClick={() => void act(() => api.setStage(job.id, "applied"), "Marked as applied")}>I applied</button>
+              <button className="btn" onClick={() => void act(() => api.dismissJob(job.id), "Dismissed")}>Dismiss</button>
+            </div>
+            {question && (
+              <form
+                className="flex flex-wrap items-center gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!value.trim()) return;
+                  void act(() => api.saveQuestionAnswer(question, value.trim(), job.id), "Answer saved for future runs");
+                }}
+              >
+                <input
+                  aria-label={`Answer for ${question}`}
+                  placeholder="Type your answer to remember for future runs..."
+                  value={value}
+                  onChange={(e) => setAnswers({ ...answers, [job.id]: e.target.value })}
+                  className="field min-w-52 flex-1"
+                />
+                <button className="btn btn-primary" disabled={!value.trim()}>Save answer</button>
+              </form>
+            )}
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -153,6 +216,7 @@ function ManualJobs({ jobs, act, openLabel, showReason }: { jobs: Job[]; act: Re
               : <button className="btn" onClick={() => void act(() => api.setStage(job.id, "saved"), "Saved")}><Bookmark aria-hidden className="size-4" />Save</button>}
             <button className="btn" disabled={!job.hasLink} onClick={() => void act(() => api.openJob(job.id))}><ExternalLink aria-hidden className="size-4" />{typeof openLabel === "function" ? openLabel(job) : openLabel}</button>
             <button className="btn" onClick={() => void act(() => api.setStage(job.id, "applied"), "Marked as applied")}>I applied</button>
+            <button className="btn" onClick={() => void act(() => api.dismissJob(job.id), "Dismissed")}>Dismiss</button>
           </li>
         ))}
       </ul>

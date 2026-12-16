@@ -12,11 +12,11 @@ How to start:
    - Node.js is NOT required (the desktop UI is already built inside ui\dist\).
 
 First-time setup inside the app:
-1. Open Settings -> Profile and fill in your details (CTC, Notice Period, LinkedIn/GitHub URLs, Resume).
-2. (Optional) Add your own Gemini API key in Settings -> Gemini AI for resume matching and screening questions.
-3. On Dashboard -> Search & limits, pick the Job portals you want (only Naukri is on by default) and click Save.
+1. Follow the Getting Started strip at the top of the Dashboard.
+2. In Settings -> Profile, upload your resume and click "Fill from resume" (fills skills, title, company, LinkedIn & GitHub URLs), then add CTC and Notice Period.
+3. On Dashboard -> Search & limits, pick any combination of Job portals (only Naukri is on by default) and optional Skip companies / Exclude title words, then click Save.
 4. Click Log in next to each enabled portal to sign in using your own account.
-5. Keep Dry run ON for your first run to verify everything before switching to Live apply.
+5. Keep Dry run ON for your first run before switching to Live apply.
 
 Privacy note:
 - This zip contains no personal data, cookies, resumes, or API keys.

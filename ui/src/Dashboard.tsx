@@ -24,6 +24,8 @@ export function Dashboard() {
         </p>
       </div>
 
+      <GettingStarted />
+
       <div className="mb-4 grid gap-4 @lg:grid-cols-2 @4xl:grid-cols-4">
         <KpiCard icon={Send} label="Applications" kpi={data.insights.kpis.applications} percent tone="bg-brand-tint text-brand" />
         <KpiCard icon={CalendarCheck} label="Interviews" kpi={data.insights.kpis.interviews} stage="interview" tone="bg-sky-tint text-sky" />
@@ -50,8 +52,65 @@ export function Dashboard() {
         </div>
       </div>
 
-      <div className="mt-4"><SearchLimits /></div>
+      <div id="search-limits" className="mt-4"><SearchLimits /></div>
     </>
+  );
+}
+
+function GettingStarted() {
+  const { data, status, settings, go, act } = useStore();
+  const enabled = settings.enabled_portals?.length ? settings.enabled_portals : ["naukri"];
+  const sessions = status.setup.sessions ?? {};
+  const firstLoggedOut = enabled.find((pid) => !(sessions[pid]?.logged_in ?? (pid === "naukri" ? status.setup.session.logged_in : false)));
+  const hasResumeAndProfile = Boolean(status.setup.resume && (settings.candidate_profile.full_name || settings.candidate_profile.skills));
+  const hasKeywords = settings.search_queries.length > 0;
+  const allLoggedIn = !firstLoggedOut;
+  const hasRun = data.runs.length > 0;
+  if (hasResumeAndProfile && hasKeywords && allLoggedIn && hasRun) return null;
+
+  const busy = status.state !== "idle";
+  const steps = [
+    {
+      label: "Upload resume & profile",
+      done: hasResumeAndProfile,
+      onClick: () => go("settings"),
+    },
+    {
+      label: "Pick portals & keywords",
+      done: hasKeywords,
+      onClick: () => document.getElementById("search-limits")?.scrollIntoView({ behavior: "smooth" }),
+    },
+    {
+      label: firstLoggedOut ? `Log in to ${firstLoggedOut}` : "Log in to portals",
+      done: allLoggedIn,
+      onClick: () => { if (!busy && firstLoggedOut) void act(() => api.openLogin(firstLoggedOut)); },
+    },
+    {
+      label: "Run first dry run",
+      done: hasRun,
+      onClick: () => { if (!busy) void act(() => api.startRun(true)); },
+    },
+  ];
+  const doneCount = steps.filter((s) => s.done).length;
+  return (
+    <div className="card mb-4 flex flex-wrap items-center gap-2.5 px-4 py-3">
+      <span className="mr-1 font-medium">Getting started ({doneCount}/{steps.length})</span>
+      {steps.map((step, idx) => (
+        <button
+          key={step.label}
+          type="button"
+          onClick={step.onClick}
+          className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-sm font-medium transition-colors ${
+            step.done
+              ? "border-brand/30 bg-brand-tint text-brand-deep"
+              : "border-line bg-paper text-ink hover:border-brand"
+          }`}
+        >
+          <span>{step.done ? "✓" : `${idx + 1}.`}</span>
+          <span>{step.label}</span>
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -119,13 +178,13 @@ function Pipeline() {
   );
 }
 
-function SetupRow({ icon: Icon, name, detail, ready, action }: { icon: LucideIcon; name: string; detail: string; ready: boolean; action?: ReactNode }) {
+function SetupRow({ icon: Icon, name, detail, detailTone, ready, action }: { icon: LucideIcon; name: string; detail: string; detailTone?: string; ready: boolean; action?: ReactNode }) {
   return (
     <li className="flex items-center gap-3 border-b border-line py-2 last:border-0 last:pb-0">
       <Icon aria-hidden className="size-5 shrink-0 text-soft" strokeWidth={1.75} />
       <div className="min-w-0 flex-1">
         <p className="leading-tight font-medium">{name}</p>
-        <p className="truncate text-sm text-soft" title={detail}>{detail}</p>
+        <p className={`truncate text-sm ${detailTone || "text-soft"}`} title={detail}>{detail}</p>
       </div>
       {ready ? <Tag tone="bg-brand-tint text-brand-deep">Ready</Tag> : action}
     </li>
@@ -142,7 +201,7 @@ function SetupStatus() {
   const sessionText = (info: { logged_in?: boolean; checked_at?: string }) =>
     status.state === "login" ? "Log in, then close that window"
     : status.state === "checking" ? "Checking your login"
-    : info.checked_at ? `${info.logged_in ? "Logged in" : "Logged out"}, checked ${dayAndTime(info.checked_at).replace("Today", "today")}`
+    : info.checked_at ? (info.logged_in ? `Logged in, checked ${dayAndTime(info.checked_at).replace("Today", "today")}` : "Session expired — Log in again")
     : "Log in once to begin";
   return (
     <Card icon={CircleCheck} title="Automation status" note="Check the readiness of required components">
@@ -150,14 +209,16 @@ function SetupStatus() {
         {enabled.map((pid) => {
           const info = sessions?.[pid] ?? (pid === "naukri" ? session : {});
           const name = catalogById.get(pid)?.name ?? pid;
+          const expired = Boolean(info.checked_at && !info.logged_in && status.state === "idle");
           return (
             <SetupRow
               key={pid}
               icon={UserRound}
               name={`${name} session`}
               detail={sessionText(info)}
+              detailTone={expired ? "font-medium text-brick" : undefined}
               ready={!!info.logged_in && !busy}
-              action={busy ? <Tag tone="bg-mute-tint text-soft">In use</Tag> : <button className={small} onClick={() => void act(() => api.openLogin(pid))}>Log in</button>}
+              action={busy ? <Tag tone="bg-mute-tint text-soft">In use</Tag> : <button className={small} onClick={() => void act(() => api.openLogin(pid))}>{expired ? "Log in again" : "Log in"}</button>}
             />
           );
         })}

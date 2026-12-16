@@ -29,7 +29,13 @@ from core.job_export import export_jobs_csv
 from core.notifier import _send_email, create_file_handler
 from core.interview_prep import generate_interview_prep
 from core.portals.registry import get_portal, is_implemented_portal, portal_display_name
-from core.questionnaire import AiLimitError, build_candidate_context, extract_profile_and_keywords_from_resume, extract_resume_text
+from core.questionnaire import (
+    AiLimitError,
+    build_candidate_context,
+    extract_profile_and_keywords_from_resume,
+    extract_resume_text,
+    save_user_answer,
+)
 from core.runner import AutomationRunner
 from core.schedule import FLAG, set_daily_run
 from core.secret_store import STORE_NAME
@@ -190,12 +196,15 @@ class Api:
         unconfirmed = sum(r.get("status") == "unconfirmed" and not r.get("stage") for r in records)
         if unconfirmed:
             notices.append({"page": "applications", "text": f"{unconfirmed} application{'s' * (unconfirmed > 1)} not confirmed by the portal. Check and update the stage."})
-        limited = sum(r.get("status") == "ai_limit" and not r.get("stage") for r in records)
+        limited = sum(r.get("status") == "ai_limit" and not r.get("stage") and not r.get("dismissed") for r in records)
         if limited:
             notices.append({"page": "discover", "text": f"{limited} job{'s' * (limited > 1)} left for you: your Gemini API limit was reached. Apply from Action required."})
-        unanswered = sum(r.get("status") == "skipped_unknown_question" for r in records)
+        unanswered = sum(r.get("status") == "skipped_unknown_question" and not r.get("stage") and not r.get("dismissed") for r in records)
         if unanswered:
-            notices.append({"page": "settings", "text": f"{unanswered} job{'s' * (unanswered > 1)} skipped because a question could not be answered. Complete your profile."})
+            notices.append({"page": "discover", "text": f"{unanswered} job{'s' * (unanswered > 1)} skipped on an unknown question. Answer and save it in Action required."})
+        blocked = sum(r.get("status") == "blocked" and not r.get("stage") and not r.get("dismissed") for r in records)
+        if blocked:
+            notices.append({"page": "discover", "text": f"{blocked} job{'s' * (blocked > 1)} needed verification on the portal. Open from Action required."})
         now = datetime.now()
         for r in records:
             if r.get("stage") == "interview" and r.get("interview_at"):
@@ -253,6 +262,19 @@ class Api:
         # Reaching the interview stage starts preparation on its own, once, when an AI key is saved.
         if stage == "interview" and config.GEMINI_API_KEY and (not prep or prep.get("error")):
             self._start_prep(job_id)
+
+    @_bridge
+    def dismiss_job(self, job_id: str) -> None:
+        self._tracker.set_dismissed(job_id, True)
+
+    @_bridge
+    def save_question_answer(self, question: str, answer: str, job_id: str = "") -> None:
+        save_user_answer(question, answer)
+        if job_id:
+            try:
+                self._tracker.set_dismissed(job_id, True)
+            except ValueError:
+                pass
 
     @_bridge
     def prepare_interview(self, job_id: str) -> None:
@@ -357,10 +379,19 @@ class Api:
         if not config.GEMINI_API_KEY:
             raise ValueError("Add and save your Gemini API key first.")
         found = extract_profile_and_keywords_from_resume(Path(resume), config.GEMINI_API_KEY, config.GEMINI_MODEL)
+        profile_keys = (
+            "full_name",
+            "current_company",
+            "current_title",
+            "total_experience",
+            "current_location",
+            "work_authorization",
+            "linkedin_url",
+            "github_url",
+            "skills",
+        )
         changes: dict[str, Any] = {
-            "candidate_profile": {
-                key: found[key] for key in ("full_name", "total_experience", "current_location", "skills") if str(found.get(key) or "").strip()
-            }
+            "candidate_profile": {key: found[key] for key in profile_keys if str(found.get(key) or "").strip()}
         }
         if isinstance(found.get("search_queries"), list) and any(str(q).strip() for q in found["search_queries"]):
             changes["search_queries"] = found["search_queries"]

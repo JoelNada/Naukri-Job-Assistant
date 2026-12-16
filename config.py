@@ -105,6 +105,9 @@ TELEGRAM_CHAT_ID: str = os.getenv("TELEGRAM_CHAT_ID", "").strip()
 ENABLED_PORTALS: list[str] = ["naukri"]
 PORTAL_SETTINGS: dict[str, dict[str, Any]] = {}
 CROSS_PORTAL_DEDUPE_DAYS: int = 30
+EXCLUDED_COMPANIES: list[str] = []
+EXCLUDED_TITLE_WORDS: list[str] = []
+SAVED_ANSWERS_FILE: Path = DATA_DIR / "saved_answers.json"
 
 # True when user_config.json existed but could not be read, so the GUI can tell the user.
 SETTINGS_LOAD_FAILED: bool = False
@@ -174,6 +177,8 @@ def get_default_user_config() -> dict[str, Any]:
         "enabled_portals": list(ENABLED_PORTALS),
         "portal_settings": {k: dict(v) for k, v in PORTAL_SETTINGS.items()},
         "cross_portal_dedupe_days": int(CROSS_PORTAL_DEDUPE_DAYS),
+        "excluded_companies": list(EXCLUDED_COMPANIES),
+        "excluded_title_words": list(EXCLUDED_TITLE_WORDS),
         "search_queries": list(SEARCH_QUERIES),
         "target_locations": list(TARGET_LOCATIONS),
         "experience_years": int(EXPERIENCE_YEARS),
@@ -208,6 +213,7 @@ def get_default_user_config() -> dict[str, Any]:
 def apply_user_config(cfg: dict[str, Any]) -> None:
     """Apply a user config dictionary to module-level config globals."""
     global ENABLED_PORTALS, PORTAL_SETTINGS, CROSS_PORTAL_DEDUPE_DAYS
+    global EXCLUDED_COMPANIES, EXCLUDED_TITLE_WORDS
     global SEARCH_QUERIES, TARGET_LOCATIONS, EXPERIENCE_YEARS, FRESHNESS_DAYS
     global FRESHNESS_UNIT, FRESHNESS_VALUE
     global MAX_PAGES_PER_QUERY, DAILY_CAP, MIN_DELAY_SECONDS, MAX_DELAY_SECONDS
@@ -240,6 +246,10 @@ def apply_user_config(cfg: dict[str, Any]) -> None:
         PORTAL_SETTINGS = cleaned
     if "cross_portal_dedupe_days" in cfg:
         CROSS_PORTAL_DEDUPE_DAYS = max(0, min(365, int(cfg["cross_portal_dedupe_days"])))
+    if "excluded_companies" in cfg and isinstance(cfg["excluded_companies"], list):
+        EXCLUDED_COMPANIES = [str(c).strip() for c in cfg["excluded_companies"] if str(c).strip()]
+    if "excluded_title_words" in cfg and isinstance(cfg["excluded_title_words"], list):
+        EXCLUDED_TITLE_WORDS = [str(w).strip() for w in cfg["excluded_title_words"] if str(w).strip()]
     if "search_queries" in cfg and isinstance(cfg["search_queries"], list):
         SEARCH_QUERIES = [str(q).strip() for q in cfg["search_queries"] if str(q).strip()]
     if "target_locations" in cfg and isinstance(cfg["target_locations"], list):

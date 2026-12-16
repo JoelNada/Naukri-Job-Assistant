@@ -430,11 +430,63 @@ class QuestionnaireSolver:
 
         return None
 
+    def resolve_saved_answer(self, question: QuestionItem) -> ResolutionResult | None:
+        """Return a previously saved user answer matching this screening question."""
+        saved = load_saved_answers()
+        if not saved:
+            return None
+        norm_prompt = normalize_text(question.prompt)
+        if not norm_prompt:
+            return None
+
+        desired: str | None = saved.get(norm_prompt)
+        confidence = 100.0
+        source = "saved"
+        if desired is None:
+            best_score = 0.0
+            for stored_q, stored_a in saved.items():
+                if stored_q in norm_prompt or norm_prompt in stored_q:
+                    desired = stored_a
+                    confidence = 95.0
+                    break
+                score = float(fuzz.token_set_ratio(norm_prompt, stored_q))
+                if score > best_score and score >= self.fuzzy_threshold:
+                    best_score = score
+                    desired = stored_a
+                    confidence = score
+
+        if desired is None or not desired.strip():
+            return None
+
+        if question.input_type in ("radio", "select"):
+            matched = _match_option(desired, question.options)
+            if matched is None:
+                return None
+            return ResolutionResult(answer=matched, source=source, confidence=confidence)
+        if question.input_type == "checkbox":
+            parts = [p.strip() for p in desired.split(",") if p.strip()]
+            matched_parts = [_match_option(p, question.options) for p in parts]
+            if not matched_parts or any(m is None for m in matched_parts):
+                return None
+            return ResolutionResult(answer=", ".join(m for m in matched_parts if m), source=source, confidence=confidence)
+        if question.input_type == "number":
+            nums = _numbers(desired)
+            if not nums:
+                return None
+            val = nums[0]
+            return ResolutionResult(answer=str(int(val)) if val.is_integer() else str(val), source=source, confidence=confidence)
+        return ResolutionResult(answer=desired.strip(), source=source, confidence=confidence)
+
     def solve(self, question: QuestionItem) -> ResolutionResult:
-        """Resolve a question: file upload -> Gemini AI -> optional legacy rules -> Safe Skip."""
+        """Resolve a question: file upload -> saved answers -> Gemini AI -> optional legacy rules -> Safe Skip."""
         # Only treat as resume file upload when the DOM input is actually a file input
         if question.input_type == "file":
             return ResolutionResult(answer=str(config.RESUME_PATH), source="resume", confidence=100.0)
+
+        saved_res = self.resolve_saved_answer(question)
+        if saved_res is not None:
+            logger.info("Reused saved answer for '%s' -> '%s'", question.prompt, saved_res.answer)
+            return saved_res
 
         missing = missing_personal_fact(question.prompt)
         if missing and not _LEGACY_QA_RULES:
@@ -454,6 +506,66 @@ class QuestionnaireSolver:
         return ResolutionResult(answer=None, source="unknown", confidence=0.0)
 
 
+def _saved_answers_path() -> Path:
+    return getattr(config, "SAVED_ANSWERS_FILE", config.DATA_DIR / "saved_answers.json")
+
+
+def load_saved_answers(path: Path | None = None) -> dict[str, str]:
+    """Load normalized question -> answer pairs saved by the user."""
+    target = path or _saved_answers_path()
+    if not target.exists():
+        return {}
+    try:
+        raw = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    cleaned: dict[str, str] = {}
+    for q, a in raw.items():
+        nq = normalize_text(str(q or ""))
+        ans = str(a or "").strip()
+        if nq and ans:
+            cleaned[nq] = ans
+    return cleaned
+
+
+def save_user_answer(question: str, answer: str, path: Path | None = None) -> dict[str, str]:
+    """Persist a user-provided answer for a screening question so future runs reuse it."""
+    prompt = re.sub(r"^(?:\[\d+%\s*Match\]\s*)?Unknown question:\s*", "", str(question or "").strip(), flags=re.IGNORECASE)
+    norm_q = normalize_text(prompt)
+    clean_a = str(answer or "").strip()
+    if not norm_q:
+        raise ValueError("Question text cannot be empty.")
+    if not clean_a:
+        raise ValueError("Enter an answer to save.")
+    target = path or _saved_answers_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    current = load_saved_answers(target)
+    current[norm_q] = clean_a
+    tmp = target.with_suffix(".tmp")
+    tmp.write_text(json.dumps(current, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(target)
+    return current
+
+
+_LINKEDIN_URL_RE = re.compile(r"(?:https?://)?(?:www\.)?linkedin\.com/in/[A-Za-z0-9_%\-]+/?", re.IGNORECASE)
+_GITHUB_URL_RE = re.compile(r"(?:https?://)?(?:www\.)?github\.com/[A-Za-z0-9_\-]+/?", re.IGNORECASE)
+
+
+def _extract_profile_links_from_text(text: str) -> dict[str, str]:
+    links: dict[str, str] = {}
+    li = _LINKEDIN_URL_RE.search(text or "")
+    if li:
+        url = li.group(0).rstrip("/")
+        links["linkedin_url"] = url if url.lower().startswith("http") else f"https://{url}"
+    gh = _GITHUB_URL_RE.search(text or "")
+    if gh:
+        url = gh.group(0).rstrip("/")
+        links["github_url"] = url if url.lower().startswith("http") else f"https://{url}"
+    return links
+
+
 def extract_profile_and_keywords_from_resume(
     resume_path: Path,
     gemini_api_key: str,
@@ -471,11 +583,16 @@ def extract_profile_and_keywords_from_resume(
     instruction = (
         "Analyze the attached/provided resume and return ONLY a valid JSON object (no markdown fences, no commentary) "
         "with these exact keys:\n"
-        "- search_queries: array of 4 to 6 best job title keywords to search on Naukri (e.g. [\"Python Developer\", \"Backend Engineer\"])\n"
+        "- search_queries: array of 4 to 6 best job title keywords to search on job portals (e.g. [\"Python Developer\", \"Backend Engineer\"])\n"
         "- experience_years: integer total years of professional experience (e.g. 3)\n"
         "- full_name: candidate's full name as string\n"
+        "- current_company: most recent employer name as string (or empty string if not found)\n"
+        "- current_title: most recent job title as string (or empty string if not found)\n"
         "- total_experience: string like \"3 Years\"\n"
         "- current_location: city name as string (or empty string if not found)\n"
+        "- work_authorization: work authorization / citizenship if explicitly stated (else empty string)\n"
+        "- linkedin_url: LinkedIn profile URL if present (else empty string)\n"
+        "- github_url: GitHub or portfolio URL if present (else empty string)\n"
         "- skills: comma-separated string of top 10-15 technical skills\n"
     )
 
@@ -500,4 +617,8 @@ def extract_profile_and_keywords_from_resume(
     data = json.loads(raw)
     if not isinstance(data, dict):
         raise ValueError("Gemini did not return a JSON object.")
+    # Supplement LinkedIn/GitHub URLs directly from resume text if Gemini omitted them.
+    for key, val in _extract_profile_links_from_text(resume_text).items():
+        if not str(data.get(key) or "").strip():
+            data[key] = val
     return data

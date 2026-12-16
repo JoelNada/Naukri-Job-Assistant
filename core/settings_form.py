@@ -19,7 +19,7 @@ NUMBERS: dict[str, tuple[str, int, int]] = {
     "cross_portal_dedupe_days": ("Cross-portal duplicate window", 0, 365),
 }
 SWITCHES = ("dry_run", "headless", "enable_profile_refresh", "resume_match_filter_enabled", "sidebar_expanded", "schedule_enabled", "schedule_live")
-LISTS = ("search_queries", "target_locations")
+LISTS = ("search_queries", "target_locations", "excluded_companies", "excluded_title_words")
 TEXTS = ("resume_path", "gemini_model", "smtp_host", "smtp_user", "notify_email_to", "schedule_time")
 
 
@@ -43,6 +43,8 @@ def settings_view(cfg: dict[str, Any]) -> dict[str, Any]:
     view.setdefault("enabled_portals", ["naukri"])
     view.setdefault("portal_settings", {})
     view.setdefault("cross_portal_dedupe_days", 30)
+    view.setdefault("excluded_companies", [])
+    view.setdefault("excluded_title_words", [])
     view.setdefault("sidebar_expanded", False)
     return view
 
