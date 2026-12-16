@@ -17,6 +17,7 @@ export interface Job {
   interviewAt: string | null;
   hasLink: boolean;
   manual: boolean;
+  dismissed?: boolean;
   prep: Prep | null;
 }
 export interface Prep {
@@ -128,6 +129,8 @@ export interface Settings {
   portal_settings: Record<string, PortalSettingOverride>;
   portal_catalog: PortalCatalogItem[];
   cross_portal_dedupe_days: number;
+  excluded_companies: string[];
+  excluded_title_words: string[];
   search_queries: string[];
   target_locations: string[];
   experience_years: number;
@@ -199,6 +202,8 @@ export const api = {
   openLogin: (portalId = "naukri") => call<null>("open_login", portalId),
   checkLogin: (portalId = "naukri") => call<null>("check_login", portalId),
   setStage: (id: string, stage: Stage, interviewAt: string | null = null) => call<null>("set_stage", id, stage, interviewAt),
+  dismissJob: (id: string) => call<null>("dismiss_job", id),
+  saveQuestionAnswer: (question: string, answer: string, jobId = "") => call<null>("save_question_answer", question, answer, jobId),
   addApplication: (job: Record<string, string>) => call<string>("add_application", job),
   prepareInterview: (id: string) => call<null>("prepare_interview", id),
   removeApplication: (id: string) => call<null>("remove_application", id),

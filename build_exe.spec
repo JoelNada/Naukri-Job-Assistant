@@ -31,6 +31,14 @@ a = Analysis(
         "pypdf",
         "rapidfuzz",
         "webview",
+        "core.form_filler",
+        "core.portals.base",
+        "core.portals.registry",
+        "core.portals.naukri",
+        "core.portals.foundit",
+        "core.portals.instahyre",
+        "core.portals.cutshort",
+        "core.portals.indeed",
     ]
     + system_hidden
     + playwright_hidden

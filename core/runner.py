@@ -392,10 +392,22 @@ class AutomationRunner:
         self.scanned += len(jobs)
         self.note("info", f"Found {len(jobs)} fresh jobs on {portal.capabilities.display_name}" if len(self._portals_run) > 1 else f"Found {len(jobs)} fresh jobs")
 
-        # Skip already handled jobs and cross-portal duplicates before opening any detail page.
+        # Skip already handled jobs, user-excluded companies/titles, and cross-portal duplicates before opening detail pages.
         new: list[JobListing] = []
+        excluded_companies = [c.strip().lower() for c in getattr(config, "EXCLUDED_COMPANIES", []) if c.strip()]
+        excluded_words = [w.strip().lower() for w in getattr(config, "EXCLUDED_TITLE_WORDS", []) if w.strip()]
         for job in jobs:
             if self.tracker.already_processed(job.job_id, platform=pid):
+                continue
+            comp_low = (job.company or "").lower()
+            title_low = (job.title or "").lower()
+            blocked_company = next((c for c in excluded_companies if c in comp_low), None)
+            if blocked_company is not None:
+                self._finish(job, ApplyOutcome("skipped_filtered", f"Skipped company filter: {blocked_company}"))
+                continue
+            blocked_word = next((w for w in excluded_words if w in title_low), None)
+            if blocked_word is not None:
+                self._finish(job, ApplyOutcome("skipped_filtered", f"Skipped title filter: {blocked_word}"))
                 continue
             duplicate = self.tracker.find_cross_portal_duplicate(job.company, job.title, pid)
             if duplicate is not None:
