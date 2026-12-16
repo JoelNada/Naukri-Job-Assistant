@@ -188,16 +188,34 @@ def _has_challenge_widget(page: Page) -> bool:
         return False
 
 
+_NON_SKILL_METADATA_RE = re.compile(
+    r"(?:[₹$€£]|\b(?:lpa|ctc|per\s+(?:year|month|hour|annum|week|day)|a\s+(?:year|month|week|day)|an\s+hour)\b"
+    r"|\b(?:full[\s-]*time|part[\s-]*time|permanent|contract|temporary|internship|fresher|freelance)\b"
+    r"|\b(?:day|night|morning|evening|rotational|flexible|fixed|us|uk)\s+shift\b"
+    r"|\b(?:monday\s+to\s+friday|weekends?\s+only|weekend\s+availability)\b"
+    r"|\b(?:remote|hybrid(?:\s+work)?|in[\s-]*person|on[\s-]*site|work\s+from\s+home)\b"
+    r"|\b(?:health\s+insurance|life\s+insurance|provident\s+fund|paid\s+(?:sick\s+)?time(?:\s+off)?|"
+    r"commuter\s+assistance|food\s+provided|cell\s+phone\s+reimbursement|internet\s+reimbursement)\b)",
+    re.IGNORECASE,
+)
+
+
+def _is_non_skill_metadata(text: str) -> bool:
+    """Return True when an Indeed metadata chip describes pay, shift, job type, or perks rather than a skill."""
+    return bool(_NON_SKILL_METADATA_RE.search(text or ""))
+
+
 def _extract_key_skills(page: Page) -> list[str]:
     try:
         texts = page.locator(
-            "[data-testid='jobsearch-OtherJobDetailsContainer'] li, .jobsearch-JobMetadataHeader-item, "
+            "[data-testid='jobsearch-OtherJobDetailsContainer'] li, "
             "[class*='skill' i] span, .job-skills li"
         ).all_inner_texts()
     except Exception as exc:
         logger.debug("Could not read Indeed key skills: %s", exc)
         return []
-    return list(dict.fromkeys(text.strip() for text in texts if text.strip() and len(text.strip()) <= 60))
+    cleaned = [text.strip() for text in texts if text.strip() and len(text.strip()) <= 60]
+    return list(dict.fromkeys(item for item in cleaned if not _is_non_skill_metadata(item)))
 
 
 def _extract_description(page: Page) -> str:
@@ -223,8 +241,8 @@ def _extract_description(page: Page) -> str:
         return ""
 
 
-def extract_job_description_from_page(page: Page, max_chars: int = 4000) -> str:
-    """Extract skills/metadata (when shown) and description from an Indeed job page."""
+def extract_job_description_from_page(page: Page, max_chars: int = 5000) -> str:
+    """Extract skills (when shown) and description from an Indeed job page."""
     skills = _extract_key_skills(page)
     prefix = f"{KEY_SKILLS_PREFIX}{', '.join(skills)}\n" if skills else ""
     return (prefix + _extract_description(page))[:max_chars]

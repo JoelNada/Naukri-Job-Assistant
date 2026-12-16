@@ -154,6 +154,49 @@ class TestMatchWithoutAi(unittest.TestCase):
                 score, _reason = _fallback_keyword_score(self.RESUME, title, jd)
                 self.assertEqual(score >= 65, suitable, score)
 
+    def test_synonyms_and_punctuation_variants_match(self) -> None:
+        resume = (
+            "Senior Front-End & Full-Stack Engineer with 4 years building ReactJS, Node.js, TypeScript, "
+            "RESTful APIs, Postgres, K8s, CI/CD, and Amazon Web Services."
+        )
+        jd = (
+            "Key Skills: React, NodeJS, TS, Rest Api, PostgreSQL, Kubernetes, Frontend, AWS\n"
+            "Build scalable frontend apps with React.js, TypeScript, and Node.js."
+        )
+        score, reason = _fallback_keyword_score(resume, "Frontend React Developer", jd)
+        self.assertGreaterEqual(score, 85, f"{score}: {reason}")
+
+    def test_generic_corporate_prose_and_title_words_do_not_inflate_unrelated_roles(self) -> None:
+        resume = (
+            "Senior Python Backend Developer. Strong communication and problem solving skills. "
+            "Bachelor degree in computer science. Experienced in software development, designing and "
+            "maintaining scalable applications and services in agile cross-functional teams. "
+            "Skills: Python, Django, FastAPI, PostgreSQL, Docker, AWS, Git."
+        )
+        unrelated_prose_jd = (
+            "We are looking for a Senior Java Developer with strong communication, analytical, and problem solving "
+            "skills to join our collaborative engineering team. Bachelor degree in computer science or related field. "
+            "You will design, build, and maintain scalable enterprise software applications and microservices using "
+            "Java, Spring Boot, Hibernate, Kafka, Oracle, Maven, JUnit, Jenkins, Splunk, and Terraform for banking "
+            "and payments systems. Experience delivering high quality solutions in agile cross-functional teams."
+        )
+        score, reason = _fallback_keyword_score(resume, "Senior Java Developer", unrelated_prose_jd)
+        self.assertLess(score, 40, f"unrelated prose JD inflated to {score}: {reason}")
+
+    def test_jd_body_influences_score_even_when_key_skills_exist(self) -> None:
+        skills = "Key Skills: Python, AWS, Docker, Kafka, Spark, Scala, Hadoop\n"
+        matching_body = (
+            "Build Python Django and FastAPI backends backed by PostgreSQL, deploy containers with Docker "
+            "on AWS, write pytest suites, monitor Celery workers, and tune SQL queries."
+        )
+        unrelated_body = (
+            "Author Scala Spark streaming pipelines on Hadoop clusters, manage Hive metastore partitions, "
+            "tune Flink checkpoints, build Airflow DAGs, and optimize Parquet warehouses on Databricks."
+        )
+        score_match, _ = _fallback_keyword_score(self.RESUME, "Backend Engineer", skills + matching_body)
+        score_other, _ = _fallback_keyword_score(self.RESUME, "Backend Engineer", skills + unrelated_body)
+        self.assertGreater(score_match, score_other)
+
 
 class TestEmail(unittest.TestCase):
     def test_server_certificate_is_verified(self) -> None:

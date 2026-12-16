@@ -33,7 +33,12 @@ from core.notifier import build_skipped_external_sections, send_summary_notifica
 from core.portals.base import DEFAULT_PORTAL_ID, JobPortal, SearchConfig
 from core.portals.registry import get_portal, is_implemented_portal, portal_display_name
 from core.profile_refresher import refresh_profile
-from core.questionnaire import QuestionnaireSolver, build_candidate_context, extract_resume_text
+from core.questionnaire import (
+    QuestionnaireSolver,
+    build_match_resume_text,
+    extract_resume_text,
+    extract_resume_text_via_gemini,
+)
 from core.resume_matcher import BATCH_SIZE, quick_score, score_jobs, score_key
 from core.stopping import STOP, RunStopped, check_stop, pause
 from core.tracker import CAP_STATUSES, JobTracker, record_platform
@@ -309,8 +314,25 @@ class AutomationRunner:
     def _search_and_apply(self, dry_run: bool, *, limit: int | None, headless: bool, refresh: bool) -> None:
         portals = _enabled_portals()
         search_cfg = SearchConfig.from_config()
-        resume_text = extract_resume_text(config.RESUME_PATH) or build_candidate_context("")
+        raw_resume = extract_resume_text(config.RESUME_PATH)
         match_filter = config.RESUME_MATCH_FILTER_ENABLED
+        if (
+            not raw_resume
+            and match_filter
+            and config.GEMINI_API_KEY
+            and config.RESUME_PATH
+            and config.RESUME_PATH.exists()
+            and config.RESUME_PATH.suffix.lower() == ".pdf"
+        ):
+            try:
+                raw_resume = extract_resume_text_via_gemini(
+                    config.RESUME_PATH,
+                    config.GEMINI_API_KEY,
+                    config.GEMINI_MODEL,
+                )
+            except AiLimitError:
+                logger.warning("Gemini limit reached while reading scanned PDF resume; falling back to profile details.")
+        resume_text = build_match_resume_text(raw_resume)
         if match_filter and not resume_text.strip():
             match_filter = False
             self.note("error", "Resume match is off for this run: no readable resume or profile details")

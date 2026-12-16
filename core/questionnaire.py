@@ -52,7 +52,69 @@ def normalize_text(text: str) -> str:
     return re.sub(r"\s+", " ", cleaned).strip()
 
 
-def extract_resume_text(resume_path: Path | None, max_chars: int = 6000) -> str:
+_MAX_OCR_PDF_BYTES = 10 * 1024 * 1024  # 10 MB safety cap for scanned-PDF OCR fallback
+
+
+def _extract_docx_xml_text(xml_bytes: bytes) -> str:
+    """Extract readable text from one OOXML part without splitting words across XML runs."""
+    import xml.etree.ElementTree as ET
+
+    tree = ET.fromstring(xml_bytes)
+    has_paragraphs = any(elem.tag.endswith("}p") for elem in tree.iter())
+    if not has_paragraphs:
+        texts = [elem.text for elem in tree.iter() if elem.tag.endswith("}t") and elem.text]
+        return " ".join(texts).strip()
+
+    chunks: list[str] = []
+
+    def walk(elem: ET.Element) -> None:
+        tag = elem.tag.rsplit("}", 1)[-1]
+        if tag == "t":
+            if elem.text:
+                chunks.append(elem.text)
+            return
+        if tag == "tab":
+            chunks.append(" ")
+            return
+        if tag in ("br", "cr"):
+            chunks.append("\n")
+            return
+        if tag == "p":
+            if chunks and not chunks[-1].endswith("\n"):
+                chunks.append("\n")
+            for child in elem:
+                walk(child)
+            if chunks and not chunks[-1].endswith("\n"):
+                chunks.append("\n")
+            return
+        if tag == "tc":
+            for child in elem:
+                walk(child)
+            if chunks and not chunks[-1].endswith((" ", "\n")):
+                chunks.append(" ")
+            return
+        for child in elem:
+            walk(child)
+
+    walk(tree)
+    lines = [re.sub(r"[ \t]+", " ", line).strip() for line in "".join(chunks).splitlines()]
+    return "\n".join(line for line in lines if line)
+
+
+def _extract_docx_text(resume_path: Path) -> str:
+    """Read headers, body, and footers from a DOCX resume in logical order."""
+    import zipfile
+
+    with zipfile.ZipFile(resume_path, "r") as zf:
+        names = set(zf.namelist())
+        headers = sorted(n for n in names if re.fullmatch(r"word/header\d*\.xml", n))
+        footers = sorted(n for n in names if re.fullmatch(r"word/footer\d*\.xml", n))
+        ordered = [*headers, *(("word/document.xml",) if "word/document.xml" in names else ()), *footers]
+        parts = [part for name in ordered if (part := _extract_docx_xml_text(zf.read(name)))]
+    return "\n".join(parts)
+
+
+def extract_resume_text(resume_path: Path | None, max_chars: int = 8000) -> str:
     """Extract plain text from a PDF, DOCX, or text resume to provide context to Gemini."""
     if not resume_path or not resume_path.exists():
         return ""
@@ -62,14 +124,7 @@ def extract_resume_text(resume_path: Path | None, max_chars: int = 6000) -> str:
         if suffix in (".txt", ".md"):
             return resume_path.read_text(encoding="utf-8", errors="ignore")[:max_chars].strip()
         if suffix == ".docx":
-            import zipfile
-            import xml.etree.ElementTree as ET
-
-            with zipfile.ZipFile(resume_path, "r") as zf:
-                xml_content = zf.read("word/document.xml")
-            tree = ET.fromstring(xml_content)
-            texts = [elem.text for elem in tree.iter() if elem.tag.endswith("}t") and elem.text]
-            return " ".join(texts)[:max_chars].strip()
+            return _extract_docx_text(resume_path)[:max_chars].strip()
         if suffix == ".pdf":
             from pypdf import PdfReader
 
@@ -83,6 +138,43 @@ def extract_resume_text(resume_path: Path | None, max_chars: int = 6000) -> str:
     except Exception as exc:
         logger.warning("Could not read resume text from %s: %s", resume_path, exc)
     return ""
+
+
+def extract_resume_text_via_gemini(
+    resume_path: Path | None,
+    gemini_api_key: str,
+    model: str = "",
+    max_chars: int = 8000,
+) -> str:
+    """Transcribe a scanned/image PDF resume via Gemini when pypdf finds no embedded text."""
+    api_key = (gemini_api_key or "").strip()
+    if not api_key or not resume_path or not resume_path.exists() or resume_path.suffix.lower() != ".pdf":
+        return ""
+    try:
+        pdf_bytes = resume_path.read_bytes()
+    except OSError as exc:
+        logger.warning("Could not read PDF bytes from %s: %s", resume_path, exc)
+        return ""
+    if not pdf_bytes or len(pdf_bytes) > _MAX_OCR_PDF_BYTES:
+        return ""
+
+    from google.genai import types
+
+    client = create_genai_client(api_key)
+    contents: Any = [
+        types.Part.from_bytes(data=pdf_bytes, mime_type="application/pdf"),
+        "Transcribe all text from this resume accurately as plain text, preserving headings, skills, "
+        "job titles, companies, dates, and bullet points. Return only the resume text with no commentary.",
+    ]
+    gen_config = types.GenerateContentConfig(temperature=0.0)
+    try:
+        text = GATE.send(client, contents, model, generation_config=gen_config)
+    except AiLimitError:
+        raise
+    except Exception as exc:
+        logger.warning("Gemini PDF transcription failed for %s: %s", resume_path, exc)
+        return ""
+    return text[:max_chars].strip()
 
 
 def create_genai_client(api_key: str) -> Any:
@@ -133,6 +225,30 @@ def build_candidate_context(resume_text: str = "") -> str:
         sections.append(_LEGACY_PROFILE_SUMMARY)
 
     return "\n\n".join(sections).strip()
+
+
+def build_match_resume_text(resume_text: str = "") -> str:
+    """Combine extracted resume text with explicitly filled matching-relevant profile fields."""
+    cleaned = (resume_text or "").strip()
+    if not cleaned:
+        return build_candidate_context("")
+
+    profile = getattr(config, "CANDIDATE_PROFILE", {}) or {}
+    extras: list[str] = []
+    for key, label in (
+        ("current_title", "Current Title"),
+        ("total_experience", "Total Experience"),
+        ("skills", "Additional Profile Skills"),
+        ("current_location", "Current Location"),
+        ("preferred_locations", "Preferred Locations"),
+        ("additional_notes", "Additional Notes"),
+    ):
+        val = str(profile.get(key, "") or "").strip()
+        if val:
+            extras.append(f"{label}: {val}")
+    if not extras:
+        return cleaned
+    return f"{cleaned}\n\nCandidate Profile Supplement:\n" + "\n".join(extras)
 
 
 # Facts only the candidate can state. The AI is never asked about them unless the user filled them in.

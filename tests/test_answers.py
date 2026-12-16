@@ -169,6 +169,57 @@ class TestResume(unittest.TestCase):
         self.assertEqual(extract_resume_text(broken), "")
         self.assertEqual(extract_resume_text(None), "")
 
+    def test_docx_preserves_split_runs_headers_footers_and_tables(self) -> None:
+        word = self.folder / "structured.docx"
+        with zipfile.ZipFile(word, "w") as archive:
+            archive.writestr(
+                "word/header1.xml",
+                '<w:hdr xmlns:w="urn:w"><w:p><w:r><w:t>Senior Full-Stack Engineer</w:t></w:r></w:p></w:hdr>',
+            )
+            archive.writestr(
+                "word/document.xml",
+                '<w:document xmlns:w="urn:w"><w:body>'
+                '<w:p><w:r><w:t>Java</w:t></w:r><w:r><w:t>Script</w:t></w:r>'
+                '<w:r><w:t xml:space="preserve"> and </w:t></w:r>'
+                '<w:r><w:t>Node</w:t></w:r><w:r><w:t>.js</w:t></w:r></w:p>'
+                '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Backend</w:t></w:r></w:p></w:tc>'
+                '<w:tc><w:p><w:r><w:t>PostgreSQL</w:t></w:r></w:p></w:tc></w:tr></w:tbl>'
+                '<w:p><w:r><w:t>Line1</w:t><w:br/><w:t>Line2</w:t></w:r></w:p>'
+                '</w:body></w:document>',
+            )
+            archive.writestr(
+                "word/footer1.xml",
+                '<w:ftr xmlns:w="urn:w"><w:p><w:r><w:t>Kubernetes Certified</w:t></w:r></w:p></w:ftr>',
+            )
+        extracted = extract_resume_text(word)
+        self.assertIn("Senior Full-Stack Engineer", extracted)
+        self.assertIn("JavaScript and Node.js", extracted)
+        self.assertIn("Backend", extracted)
+        self.assertIn("PostgreSQL", extracted)
+        self.assertIn("Line1\nLine2", extracted)
+        self.assertIn("Kubernetes Certified", extracted)
+
+    def test_scanned_pdf_fallback_and_match_context_merge(self) -> None:
+        pdf = self.folder / "scanned.pdf"
+        pdf.write_bytes(b"%PDF-1.4 scanned image")
+        client = ai_replying("Jane Doe\nPython FastAPI Docker")
+        with patch.object(questionnaire, "create_genai_client", return_value=client):
+            found = questionnaire.extract_resume_text_via_gemini(pdf, "key")
+        self.assertEqual(found, "Jane Doe\nPython FastAPI Docker")
+        call_cfg = client.models.generate_content.call_args.kwargs.get("config")
+        self.assertIsNotNone(call_cfg)
+        self.assertEqual(call_cfg.temperature, 0.0)
+        self.assertEqual(questionnaire.extract_resume_text_via_gemini(pdf, ""), "")
+        self.assertEqual(questionnaire.extract_resume_text_via_gemini(self.folder / "missing.pdf", "key"), "")
+
+        with patch.object(config, "CANDIDATE_PROFILE", {"skills": "Kubernetes, AWS", "total_experience": "5 Years"}):
+            merged = questionnaire.build_match_resume_text("Python Developer")
+        self.assertIn("Python Developer", merged)
+        self.assertIn("Additional Profile Skills: Kubernetes, AWS", merged)
+        self.assertIn("Total Experience: 5 Years", merged)
+        with patch.object(config, "CANDIDATE_PROFILE", {}):
+            self.assertEqual(questionnaire.build_match_resume_text("Python Developer"), "Python Developer")
+
     def test_filling_the_profile_from_a_resume(self) -> None:
         resume = self.folder / "cv.txt"
         resume.write_text("Python developer", encoding="utf-8")
@@ -190,6 +241,48 @@ class TestMatchScore(unittest.TestCase):
     def test_ai_score_is_kept_within_bounds(self) -> None:
         reply = json.dumps([{"job": 1, "score": 250, "reason": "Great"}])
         self.assertEqual(self.score(ai_replying(reply)), [MatchScore(100, "Great")])
+
+    def test_rubric_breakdown_is_summed_clamped_and_uses_deterministic_json_config(self) -> None:
+        reply = json.dumps(
+            [
+                {
+                    "job": 1,
+                    "skills_score": 44,
+                    "experience_score": 20,
+                    "preferred_score": 11,
+                    "practical_score": 9,
+                    "score": 99,
+                    "reason": "Strong Python/Django match; missing K8s",
+                }
+            ]
+        )
+        client = ai_replying(reply)
+        self.assertEqual(self.score(client), [MatchScore(84, "Strong Python/Django match; missing K8s")])
+        call_kwargs = client.models.generate_content.call_args.kwargs
+        self.assertIn("skills_score (0-50)", call_kwargs["contents"])
+        self.assertEqual(call_kwargs["config"].temperature, 0.0)
+        self.assertEqual(call_kwargs["config"].response_mime_type, "application/json")
+
+    def test_rubric_caps_components_rejects_booleans_and_parses_with_trailing_brackets(self) -> None:
+        reply = (
+            'Here is the result:\n```json\n'
+            '[{"job": 1, "skills_score": 80, "experience_score": 30, "preferred_score": 20, "practical_score": 15, "score": 100, "reason": "Capped"}, '
+            '{"job": 2, "score": true, "reason": "Bool ignored"}]\n'
+            '```\nNote: evaluated [independently].'
+        )
+        scores = self.score(ai_replying(reply), 2)
+        self.assertEqual(scores[0], MatchScore(100, "Capped"))
+        self.assertFalse(scores[1].final)
+
+    def test_score_key_tracks_model_changes(self) -> None:
+        with patch.multiple(config, GEMINI_API_KEY="k", GEMINI_MODEL="gemini-3.8-flash"):  # pragma: allowlist secret
+            key_a = resume_matcher.score_key("Python developer")
+        with patch.multiple(config, GEMINI_API_KEY="k", GEMINI_MODEL="gemini-4-hydrogen"):  # pragma: allowlist secret
+            key_b = resume_matcher.score_key("Python developer")
+        with patch.multiple(config, GEMINI_API_KEY=""):
+            key_words = resume_matcher.score_key("Python developer")
+        self.assertNotEqual(key_a, key_b)
+        self.assertNotEqual(key_a, key_words)
 
     def test_several_jobs_share_one_request(self) -> None:
         client = ai_replying(json.dumps([{"job": n, "score": n * 10, "reason": "ok"} for n in (3, 1, 2)]))
