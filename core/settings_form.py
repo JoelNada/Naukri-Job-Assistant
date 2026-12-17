@@ -18,9 +18,28 @@ NUMBERS: dict[str, tuple[str, int, int]] = {
     "smtp_port": ("Mail server port", 1, 65535),
     "cross_portal_dedupe_days": ("Cross-portal duplicate window", 0, 365),
 }
-SWITCHES = ("dry_run", "headless", "enable_profile_refresh", "resume_match_filter_enabled", "sidebar_expanded", "schedule_enabled", "schedule_live")
+SWITCHES = (
+    "dry_run",
+    "headless",
+    "enable_profile_refresh",
+    "resume_match_filter_enabled",
+    "resume_match_local_only",
+    "sidebar_expanded",
+    "schedule_enabled",
+    "schedule_live",
+)
 LISTS = ("search_queries", "target_locations", "excluded_companies", "excluded_title_words")
-TEXTS = ("resume_path", "gemini_model", "smtp_host", "smtp_user", "notify_email_to", "schedule_time")
+TEXTS = (
+    "resume_path",
+    "gemini_model",
+    "ai_fallback_provider",
+    "ai_fallback_model",
+    "ai_fallback_base_url",
+    "smtp_host",
+    "smtp_user",
+    "notify_email_to",
+    "schedule_time",
+)
 
 
 class SettingsError(ValueError):
@@ -39,12 +58,19 @@ def settings_view(cfg: dict[str, Any]) -> dict[str, Any]:
     }
     view["secrets_saved"] = {name: bool(cfg.get(name)) for name in SECRET_KEYS}
     view["model_options"] = list(config.GEMINI_MODEL_OPTIONS)
+    view["ai_fallback_providers"] = [
+        {"id": pid, **meta} for pid, meta in config.AI_FALLBACK_PROVIDERS.items()
+    ]
     view["portal_catalog"] = list_portal_catalog()
     view.setdefault("enabled_portals", ["naukri"])
     view.setdefault("portal_settings", {})
     view.setdefault("cross_portal_dedupe_days", 30)
     view.setdefault("excluded_companies", [])
     view.setdefault("excluded_title_words", [])
+    view.setdefault("resume_match_local_only", False)
+    view.setdefault("ai_fallback_provider", "none")
+    view.setdefault("ai_fallback_model", "")
+    view.setdefault("ai_fallback_base_url", "")
     view.setdefault("sidebar_expanded", False)
     return view
 
@@ -129,6 +155,11 @@ def merge_settings(cfg: dict[str, Any], changes: dict[str, Any]) -> dict[str, An
     for key in (*TEXTS, *SECRET_KEYS):
         if key in changes:
             merged[key] = str(changes[key] or "").strip()
+    provider = str(merged.get("ai_fallback_provider") or "none").strip().lower()
+    if provider not in config.AI_FALLBACK_PROVIDERS:
+        errors["ai_fallback_provider"] = "Choose a supported backup AI provider."
+    else:
+        merged["ai_fallback_provider"] = provider
     for key, value in (changes.get("candidate_profile") or {}).items():
         if key in config.CANDIDATE_PROFILE:
             merged["candidate_profile"][key] = str(value or "").strip()

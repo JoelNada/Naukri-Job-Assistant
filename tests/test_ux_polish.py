@@ -308,5 +308,166 @@ class TestPerPortalRunAndTabIsolation(unittest.TestCase):
             self.assertEqual(tracker.get_job("501")["status"], "applied")
 
 
+class TestMultiProviderAiAndLocalMatch(unittest.TestCase):
+    def test_gate_falls_back_to_backup_provider_on_gemini_daily_limit(self) -> None:
+        from core.ai import Gate
+
+        gate = Gate()
+        client = MagicMock()
+        client.models.generate_content.side_effect = RuntimeError(
+            "429 RESOURCE_EXHAUSTED: GenerateRequestsPerDayPerProjectPerModel"
+        )
+        with (
+            patch.multiple(
+                config,
+                AI_FALLBACK_PROVIDER="groq",
+                AI_FALLBACK_API_KEY="test-backup-token",  # pragma: allowlist secret
+                AI_FALLBACK_MODEL="llama-3.3-70b-versatile",
+                AI_FALLBACK_BASE_URL="",
+            ),
+            patch("core.ai.send_openai_compatible", return_value="backup answer") as fallback_mock,
+        ):
+            result = gate.send(client, "Question?", "gemini-2.5-flash")
+
+        self.assertEqual(result, "backup answer")
+        fallback_mock.assert_called_once()
+        self.assertIn("api.groq.com", fallback_mock.call_args.kwargs["base_url"])
+        self.assertEqual(fallback_mock.call_args.kwargs["model"], "llama-3.3-70b-versatile")
+
+    def test_gate_uses_ollama_directly_without_gemini_key(self) -> None:
+        from core.ai import Gate, has_any_ai
+
+        gate = Gate()
+        with (
+            patch.multiple(
+                config,
+                GEMINI_API_KEY="",
+                AI_FALLBACK_PROVIDER="ollama",
+                AI_FALLBACK_API_KEY="",
+                AI_FALLBACK_MODEL="llama3.2",
+                AI_FALLBACK_BASE_URL="http://localhost:11434/v1",
+            ),
+            patch("core.ai.send_openai_compatible", return_value="local ollama reply") as fallback_mock,
+        ):
+            self.assertTrue(has_any_ai())
+            result = gate.send(None, "Hello local model", "gemini-2.5-flash")
+
+        self.assertEqual(result, "local ollama reply")
+        fallback_mock.assert_called_once_with(
+            "Hello local model",
+            base_url="http://localhost:11434/v1",
+            api_key="",
+            model="llama3.2",
+        )
+
+    def test_send_openai_compatible_parses_response_and_handles_429(self) -> None:
+        import io
+        import json
+        import urllib.error
+
+        from core.ai import AiLimitError, send_openai_compatible
+
+        payload = json.dumps({"choices": [{"message": {"content": "  Yes, 3 years  "}}]}).encode("utf-8")
+        fake_resp = MagicMock()
+        fake_resp.read.return_value = payload
+        fake_resp.__enter__.return_value = fake_resp
+        fake_resp.__exit__.return_value = False
+
+        with patch("core.ai.urllib.request.urlopen", return_value=fake_resp) as open_mock:
+            text = send_openai_compatible(
+                "Experience?",
+                base_url="https://api.groq.com/openai/v1",
+                api_key="test-token",  # pragma: allowlist secret
+                model="llama-3.3-70b-versatile",
+            )
+        self.assertEqual(text, "Yes, 3 years")
+        req = open_mock.call_args.args[0]
+        self.assertEqual(req.full_url, "https://api.groq.com/openai/v1/chat/completions")
+        self.assertEqual(req.headers.get("Authorization"), "Bearer test-token")
+
+        err = urllib.error.HTTPError(
+            "https://api.groq.com/openai/v1/chat/completions",
+            429,
+            "Too Many Requests",
+            hdrs=None,  # type: ignore[arg-type]
+            fp=io.BytesIO(b'{"error":"rate limit"}'),
+        )
+        with patch("core.ai.urllib.request.urlopen", side_effect=err):
+            with self.assertRaises(AiLimitError):
+                send_openai_compatible(
+                    "Experience?",
+                    base_url="https://api.groq.com/openai/v1",
+                    api_key="test-token",  # pragma: allowlist secret
+                    model="llama-3.3-70b-versatile",
+                )
+
+    def test_resume_matcher_local_only_skips_ai_and_returns_final_scores(self) -> None:
+        from core import resume_matcher
+
+        job = JobListing("1", "Python Backend Engineer", "Acme", "", "", "https://example.com/1", "Python Django SQL")
+        jobs = [(job, "Looking for a Python Backend Engineer skilled in Django, SQL, and REST APIs.")]
+        with (
+            patch.multiple(
+                config,
+                RESUME_MATCH_LOCAL_ONLY=True,
+                GEMINI_API_KEY="some-key",  # pragma: allowlist secret
+            ),
+            patch.object(resume_matcher.GATE, "send") as gate_mock,
+        ):
+            key_local = resume_matcher.score_key("Python Django")
+            scores = resume_matcher.score_jobs("Python Django SQL REST APIs", jobs)
+            config.RESUME_MATCH_LOCAL_ONLY = False
+            key_ai = resume_matcher.score_key("Python Django")
+
+        gate_mock.assert_not_called()
+        self.assertNotEqual(key_local, key_ai)
+        self.assertEqual(len(scores), 1)
+        self.assertTrue(scores[0].final)
+        self.assertGreater(scores[0].score, 0)
+
+    def test_fallback_api_key_never_leaks_to_user_config_or_settings_view(self) -> None:
+        from core.settings_form import SettingsError, merge_settings, settings_view
+
+        base = config.get_default_user_config()
+        with self.assertRaises(SettingsError) as ctx:
+            merge_settings(base, {"ai_fallback_provider": "unknown_vendor"})
+        self.assertIn("ai_fallback_provider", ctx.exception.fields)
+
+        merged = merge_settings(
+            base,
+            {
+                "resume_match_local_only": True,
+                "ai_fallback_provider": "groq",
+                "ai_fallback_model": "llama-3.3-70b-versatile",
+                "ai_fallback_api_key": "secret-backup-value",  # pragma: allowlist secret
+            },
+        )
+        view = settings_view(merged)
+        self.assertTrue(view["resume_match_local_only"])
+        self.assertEqual(view["ai_fallback_provider"], "groq")
+        self.assertTrue(view["secrets_saved"]["ai_fallback_api_key"])
+        self.assertNotIn("secret-backup-value", str(view))
+
+        with tempfile.TemporaryDirectory() as folder:
+            cfg_path = Path(folder) / "user_config.json"
+            with (
+                patch.multiple(
+                    config,
+                    USER_CONFIG_FILE=cfg_path,
+                    RESUME_MATCH_LOCAL_ONLY=config.RESUME_MATCH_LOCAL_ONLY,
+                    AI_FALLBACK_PROVIDER=config.AI_FALLBACK_PROVIDER,
+                    AI_FALLBACK_MODEL=config.AI_FALLBACK_MODEL,
+                    AI_FALLBACK_BASE_URL=config.AI_FALLBACK_BASE_URL,
+                    AI_FALLBACK_API_KEY=config.AI_FALLBACK_API_KEY,
+                ),
+                patch.object(config, "get_secret", return_value=""),
+                patch.object(config, "set_secret", return_value=True),
+            ):
+                config.save_user_config(merged)
+            saved_text = cfg_path.read_text(encoding="utf-8")
+            self.assertNotIn("secret-backup-value", saved_text)
+            self.assertNotIn("ai_fallback_api_key", saved_text)
+
+
 if __name__ == "__main__":
     unittest.main()

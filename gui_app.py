@@ -23,6 +23,7 @@ if sys.platform.startswith("linux"):
         os.environ.setdefault("QT_QPA_PLATFORM", "xcb")
 
 import config
+from core.ai import has_any_ai
 from core.browser import browser_name, is_profile_in_use
 from core.insights import build_insights, job_view
 from core.job_export import export_jobs_csv
@@ -175,7 +176,7 @@ class Api:
             "session": self._tracker.get_session(),
             "sessions": self._tracker.get_sessions(),
             "browser": browser_name(),
-            "gemini": bool(config.GEMINI_API_KEY),
+            "gemini": has_any_ai(),
             "refresh": self._tracker.get_refresh(),
             "refreshes": self._tracker.get_refreshes(),
             "resume": Path(resume).name if resume and Path(resume).is_file() else None,
@@ -260,7 +261,7 @@ class Api:
         self._tracker.set_stage(job_id, stage, interview_at)
         prep = (self._tracker.get_job(job_id) or {}).get("prep")
         # Reaching the interview stage starts preparation on its own, once, when an AI key is saved.
-        if stage == "interview" and config.GEMINI_API_KEY and (not prep or prep.get("error")):
+        if stage == "interview" and has_any_ai() and (not prep or prep.get("error")):
             self._start_prep(job_id)
 
     @_bridge
@@ -280,8 +281,8 @@ class Api:
     def prepare_interview(self, job_id: str) -> None:
         if not self._tracker.get_job(job_id):
             raise ValueError("That job is no longer in your history.")
-        if not config.GEMINI_API_KEY:
-            raise ValueError("Add and save your Gemini API key under Settings first.")
+        if not has_any_ai():
+            raise ValueError("Add and save your Gemini API key (or a backup AI provider) under Settings first.")
         self._start_prep(job_id)
 
     def _start_prep(self, job_id: str) -> None:
@@ -376,8 +377,8 @@ class Api:
         resume = str(self._cfg.get("resume_path") or "")
         if not resume or not Path(resume).is_file():
             raise ValueError("Choose your resume first.")
-        if not config.GEMINI_API_KEY:
-            raise ValueError("Add and save your Gemini API key first.")
+        if not has_any_ai():
+            raise ValueError("Add and save your Gemini API key (or a backup AI provider) first.")
         found = extract_profile_and_keywords_from_resume(Path(resume), config.GEMINI_API_KEY, config.GEMINI_MODEL)
         profile_keys = (
             "full_name",

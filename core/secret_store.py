@@ -11,7 +11,7 @@ logger = logging.getLogger(__name__)
 
 SERVICE_NAME = "NaukriJobAssistant"
 STORE_NAME = "Windows Credential Manager" if sys.platform == "win32" else "your system keyring"
-SECRET_KEYS = ("gemini_api_key", "smtp_password")
+SECRET_KEYS = ("gemini_api_key", "ai_fallback_api_key", "smtp_password")
 
 
 def get_secret(name: str) -> str:

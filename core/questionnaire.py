@@ -12,7 +12,7 @@ from typing import Any
 from rapidfuzz import fuzz
 
 import config
-from core.ai import GATE, AiLimitError
+from core.ai import GATE, AiLimitError, fallback_configured
 
 logger = logging.getLogger(__name__)
 
@@ -321,9 +321,9 @@ class QuestionnaireSolver:
         return self._answers[key]
 
     def _ask_gemini(self, question: QuestionItem) -> ResolutionResult | None:
-        """Use Gemini AI to answer any screening question based on the user's resume & profile."""
+        """Use Gemini AI (or configured backup AI provider) to answer screening questions."""
         client = self._get_genai_client()
-        if client is None:
+        if client is None and not fallback_configured():
             return None
         if self.limit_hit:
             raise AiLimitError(self.limit_hit)
@@ -571,15 +571,14 @@ def extract_profile_and_keywords_from_resume(
     gemini_api_key: str,
     model: str = "gemini-3.8-flash",
 ) -> dict:
-    """Use Gemini AI to extract job search keywords and candidate profile fields from a resume."""
-    if not gemini_api_key.strip():
-        raise ValueError("Please enter your Gemini API Key first.")
+    """Use Gemini AI (or a configured backup AI provider) to extract job search keywords and candidate profile fields from a resume."""
+    key = gemini_api_key.strip()
+    if not key and not fallback_configured():
+        raise ValueError("Please enter your Gemini API Key (or configure a backup AI provider) first.")
     if not resume_path or not resume_path.exists():
         raise ValueError(f"Resume file not found: {resume_path}")
 
-    from google.genai import types
-
-    client = create_genai_client(gemini_api_key.strip())
+    client = create_genai_client(key) if key else None
     instruction = (
         "Analyze the attached/provided resume and return ONLY a valid JSON object (no markdown fences, no commentary) "
         "with these exact keys:\n"
@@ -599,7 +598,9 @@ def extract_profile_and_keywords_from_resume(
     resume_text = extract_resume_text(resume_path, max_chars=8000)
     if resume_text:
         contents: Any = f"{instruction}\nResume:\n{resume_text}"
-    elif resume_path.suffix.lower() == ".pdf":
+    elif resume_path.suffix.lower() == ".pdf" and client is not None:
+        from google.genai import types
+
         # Fallback for scanned/Canva/image PDFs: send PDF bytes directly to Gemini
         pdf_bytes = resume_path.read_bytes()
         contents = [
@@ -608,7 +609,7 @@ def extract_profile_and_keywords_from_resume(
         ]
     else:
         raise ValueError(
-            f"Could not extract text from '{resume_path.name}'. Please select a PDF, DOCX, or TXT resume."
+            f"Could not extract text from '{resume_path.name}'. Please select a text-based PDF, DOCX, or TXT resume."
         )
 
     raw = GATE.send(client, contents, model, in_run=False)

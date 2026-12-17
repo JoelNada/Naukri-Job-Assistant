@@ -88,6 +88,36 @@ GEMINI_MODEL_OPTIONS: list[str] = [
     "gemini-4-hydrogen",
 ]
 GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip()
+# Optional backup / alternative OpenAI-compatible AI provider (Groq, OpenRouter, OpenAI, local Ollama)
+AI_FALLBACK_PROVIDERS: dict[str, dict[str, str]] = {
+    "none": {"label": "None (Gemini only)", "base_url": "", "default_model": ""},
+    "groq": {
+        "label": "Groq",
+        "base_url": "https://api.groq.com/openai/v1",
+        "default_model": "llama-3.3-70b-versatile",
+    },
+    "openrouter": {
+        "label": "OpenRouter",
+        "base_url": "https://openrouter.ai/api/v1",
+        "default_model": "meta-llama/llama-3.3-70b-instruct:free",
+    },
+    "openai": {
+        "label": "OpenAI",
+        "base_url": "https://api.openai.com/v1",
+        "default_model": "gpt-4o-mini",
+    },
+    "ollama": {
+        "label": "Ollama (local, free, no key)",
+        "base_url": "http://localhost:11434/v1",
+        "default_model": "llama3.2",
+    },
+    "custom": {"label": "Custom OpenAI-compatible", "base_url": "", "default_model": ""},
+}
+AI_FALLBACK_PROVIDER: str = os.getenv("AI_FALLBACK_PROVIDER", "none").strip().lower()
+AI_FALLBACK_API_KEY: str = os.getenv("AI_FALLBACK_API_KEY", "").strip()
+AI_FALLBACK_MODEL: str = os.getenv("AI_FALLBACK_MODEL", "").strip()
+AI_FALLBACK_BASE_URL: str = os.getenv("AI_FALLBACK_BASE_URL", "").strip()
+RESUME_MATCH_LOCAL_ONLY: bool = False
 
 # Optional Email notification settings
 SMTP_HOST: str = os.getenv("SMTP_HOST", "smtp.gmail.com").strip()
@@ -198,9 +228,14 @@ def get_default_user_config() -> dict[str, Any]:
         "local_browser_path": LOCAL_BROWSER_PATH,
         "resume_path": str(RESUME_PATH) if RESUME_PATH.exists() else "",
         "resume_match_filter_enabled": bool(RESUME_MATCH_FILTER_ENABLED),
+        "resume_match_local_only": bool(RESUME_MATCH_LOCAL_ONLY),
         "resume_match_threshold": int(RESUME_MATCH_THRESHOLD),
         "gemini_api_key": GEMINI_API_KEY,
         "gemini_model": GEMINI_MODEL or "gemini-3.8-flash",
+        "ai_fallback_provider": AI_FALLBACK_PROVIDER or "none",
+        "ai_fallback_api_key": AI_FALLBACK_API_KEY,
+        "ai_fallback_model": AI_FALLBACK_MODEL,
+        "ai_fallback_base_url": AI_FALLBACK_BASE_URL,
         "smtp_host": SMTP_HOST or "smtp.gmail.com",
         "smtp_port": int(SMTP_PORT or 587),
         "smtp_user": SMTP_USER,
@@ -219,7 +254,8 @@ def apply_user_config(cfg: dict[str, Any]) -> None:
     global MAX_PAGES_PER_QUERY, DAILY_CAP, MIN_DELAY_SECONDS, MAX_DELAY_SECONDS
     global DRY_RUN, HEADLESS, ENABLE_PROFILE_REFRESH, LOCAL_BROWSER_PATH
     global RESUME_PATH, GEMINI_API_KEY, GEMINI_MODEL, CANDIDATE_PROFILE
-    global RESUME_MATCH_FILTER_ENABLED, RESUME_MATCH_THRESHOLD
+    global AI_FALLBACK_PROVIDER, AI_FALLBACK_API_KEY, AI_FALLBACK_MODEL, AI_FALLBACK_BASE_URL
+    global RESUME_MATCH_FILTER_ENABLED, RESUME_MATCH_LOCAL_ONLY, RESUME_MATCH_THRESHOLD
     global SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, NOTIFY_EMAIL_TO
 
     if "enabled_portals" in cfg and isinstance(cfg["enabled_portals"], list):
@@ -288,6 +324,8 @@ def apply_user_config(cfg: dict[str, Any]) -> None:
         RESUME_PATH = Path(str(cfg["resume_path"]).strip())
     if "resume_match_filter_enabled" in cfg:
         RESUME_MATCH_FILTER_ENABLED = bool(cfg["resume_match_filter_enabled"])
+    if "resume_match_local_only" in cfg:
+        RESUME_MATCH_LOCAL_ONLY = bool(cfg["resume_match_local_only"])
     if "resume_match_threshold" in cfg:
         RESUME_MATCH_THRESHOLD = max(0, min(100, int(cfg["resume_match_threshold"])))
     if "gemini_api_key" in cfg:
@@ -298,6 +336,15 @@ def apply_user_config(cfg: dict[str, Any]) -> None:
         if chosen_model == "gemini-2.5-flash":
             chosen_model = "gemini-3.8-flash"
         GEMINI_MODEL = chosen_model
+    if "ai_fallback_provider" in cfg:
+        prov = str(cfg["ai_fallback_provider"] or "none").strip().lower()
+        AI_FALLBACK_PROVIDER = prov if prov in AI_FALLBACK_PROVIDERS else "none"
+    if "ai_fallback_api_key" in cfg:
+        AI_FALLBACK_API_KEY = str(cfg["ai_fallback_api_key"] or "").strip()
+    if "ai_fallback_model" in cfg:
+        AI_FALLBACK_MODEL = str(cfg["ai_fallback_model"] or "").strip()
+    if "ai_fallback_base_url" in cfg:
+        AI_FALLBACK_BASE_URL = str(cfg["ai_fallback_base_url"] or "").strip()
     if "smtp_host" in cfg and str(cfg["smtp_host"] or "").strip():
         SMTP_HOST = str(cfg["smtp_host"]).strip()
     if "smtp_port" in cfg:
@@ -390,7 +437,11 @@ def save_user_config(cfg: dict[str, Any]) -> bool:
     Returns False if a secret could not be stored; it then works until the app closes.
     """
     ensure_runtime_dirs()
-    current = {"gemini_api_key": GEMINI_API_KEY, "smtp_password": SMTP_PASSWORD}
+    current = {
+        "gemini_api_key": GEMINI_API_KEY,
+        "ai_fallback_api_key": AI_FALLBACK_API_KEY,
+        "smtp_password": SMTP_PASSWORD,
+    }
     apply_user_config(cfg)
     stored_ok = True
     for name in SECRET_KEYS:

@@ -124,6 +124,13 @@ export interface Data {
   };
   notices: { page: PageId; text: string }[];
 }
+export interface AiFallbackProviderOption {
+  id: string;
+  label: string;
+  base_url: string;
+  default_model: string;
+  needs_key: boolean;
+}
 export interface Settings {
   enabled_portals: string[];
   portal_settings: Record<string, PortalSettingOverride>;
@@ -140,6 +147,7 @@ export interface Settings {
   daily_cap: number;
   resume_match_filter_enabled: boolean;
   resume_match_threshold: number;
+  resume_match_local_only: boolean;
   dry_run: boolean;
   headless: boolean;
   enable_profile_refresh: boolean;
@@ -149,12 +157,16 @@ export interface Settings {
   schedule_live: boolean;
   resume_path: string;
   gemini_model: string;
+  ai_fallback_provider: string;
+  ai_fallback_model: string;
+  ai_fallback_base_url: string;
+  ai_fallback_providers: AiFallbackProviderOption[];
   smtp_host: string;
   smtp_port: number;
   smtp_user: string;
   notify_email_to: string;
   candidate_profile: Record<string, string>;
-  secrets_saved: { gemini_api_key: boolean; smtp_password: boolean };
+  secrets_saved: { gemini_api_key: boolean; ai_fallback_api_key: boolean; smtp_password: boolean };
   model_options: string[];
 }
 
