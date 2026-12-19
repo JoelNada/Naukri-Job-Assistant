@@ -1,7 +1,7 @@
 import { Bookmark, Download, ExternalLink, Plus, Sparkles } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, type Job } from "./api";
-import { ActivityChart, Bars, Card, Empty, JobMenu, JobTable, RangePicker, STAGES, STAGE_IDS, StageTag, Tag } from "./components";
+import { api, type Job, type Settings } from "./api";
+import { ActivityChart, Bars, Card, Dialog, Empty, Field, JobMenu, JobTable, RangePicker, STAGES, STAGE_IDS, StageTag, Switch, Tag } from "./components";
 import { AddApplication, AutomationControl, RUN_LABELS, RUN_TONES, runFigures } from "./Dashboard";
 import { clock, dayAndTime, duration, longDate, plural } from "./format";
 import { useStore } from "./store";
@@ -147,6 +147,52 @@ function ManualJobs({ jobs, act, openLabel, showReason }: { jobs: Job[]; act: Re
   );
 }
 
+/** Starts a run every day, even while the app is closed. */
+function DailyRun() {
+  const { settings, setSettings, act } = useStore();
+  const [confirming, setConfirming] = useState(false);
+  const [time, setTime] = useState(settings.schedule_time);
+  useEffect(() => setTime(settings.schedule_time), [settings.schedule_time]);
+  const change = (changes: Partial<Settings>, done: string) => act(async () => setSettings(await api.saveSettings(changes)), done);
+  const saveTime = async () => {
+    if (time !== settings.schedule_time && !(await change({ schedule_time: time }, "Daily run updated"))) setTime(settings.schedule_time);
+  };
+  return (
+    <Card title="Daily run" note="Runs once a day, even when this app is closed" tour="daily">
+      <div className="space-y-3">
+        <Switch
+          label="Run every day"
+          hint="Your computer must be on and signed in"
+          checked={settings.schedule_enabled}
+          onChange={(schedule_enabled) => void change({ schedule_enabled }, schedule_enabled ? `The app will run every day at ${settings.schedule_time}` : "Daily run turned off")}
+        />
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Time">{(p) => <input {...p} type="time" required value={time} onChange={(e) => setTime(e.target.value)} onBlur={() => void saveTime()} className="field" />}</Field>
+          <Field label="What it does">
+            {(p) => (
+              <select {...p} value={settings.schedule_live ? "live" : "dry"} onChange={(e) => (e.target.value === "live" ? setConfirming(true) : void change({ schedule_live: false }, "The daily run will only check jobs"))} className="field">
+                <option value="dry">Dry run</option>
+                <option value="live">Live apply</option>
+              </select>
+            )}
+          </Field>
+        </div>
+      </div>
+      {confirming && (
+        <Dialog title="Apply every day without asking?" onClose={() => setConfirming(false)}>
+          {(close) => <>
+            <p>The daily run will send up to {settings.daily_cap} real applications a day on Naukri without asking you first. They cannot be taken back from here.</p>
+            <div className="mt-5 flex justify-end gap-2.5">
+              <button className="btn" onClick={close}>Cancel</button>
+              <button className="btn btn-primary" onClick={() => { close(); void change({ schedule_live: true }, "The daily run will send real applications"); }}>Allow live applying</button>
+            </div>
+          </>}
+        </Dialog>
+      )}
+    </Card>
+  );
+}
+
 export function Automation() {
   const { data, status } = useStore();
   const [log, setLog] = useState<string[]>([]);
@@ -168,7 +214,7 @@ export function Automation() {
     <>
       <PageHead title="Automation" note="Start a run, look back at earlier ones, and read the full log" />
       <div className="grid gap-4 lg:grid-cols-[22rem_minmax(0,1fr)]">
-        <div><AutomationControl /></div>
+        <div className="space-y-4"><AutomationControl /><DailyRun /></div>
         <Card title="Run history" className="max-h-[30rem]" tour="history">
           {data.runs.length ? (
             <div role="region" tabIndex={0} aria-label="Past runs" className="relative min-h-0 overflow-auto overscroll-contain">

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import config
+from core.schedule import is_time
 from core.secret_store import SECRET_KEYS
 
 NUMBERS: dict[str, tuple[str, int, int]] = {
@@ -15,9 +16,9 @@ NUMBERS: dict[str, tuple[str, int, int]] = {
     "resume_match_threshold": ("Minimum match", 0, 100),
     "smtp_port": ("Mail server port", 1, 65535),
 }
-SWITCHES = ("dry_run", "headless", "enable_profile_refresh", "resume_match_filter_enabled", "sidebar_expanded")
+SWITCHES = ("dry_run", "headless", "enable_profile_refresh", "resume_match_filter_enabled", "sidebar_expanded", "schedule_enabled", "schedule_live")
 LISTS = ("search_queries", "target_locations")
-TEXTS = ("resume_path", "gemini_model", "smtp_host", "smtp_user", "notify_email_to")
+TEXTS = ("resume_path", "gemini_model", "smtp_host", "smtp_user", "notify_email_to", "schedule_time")
 
 
 class SettingsError(ValueError):
@@ -65,6 +66,9 @@ def merge_settings(cfg: dict[str, Any], changes: dict[str, Any]) -> dict[str, An
     for key, value in (changes.get("candidate_profile") or {}).items():
         if key in config.CANDIDATE_PROFILE:
             merged["candidate_profile"][key] = str(value or "").strip()
+
+    if not is_time(str(merged.get("schedule_time", "10:00"))):
+        errors["schedule_time"] = "Enter the time as hours and minutes, for example 10:00."
 
     if errors:
         raise SettingsError(errors)

@@ -5,11 +5,14 @@ from __future__ import annotations
 import logging
 
 from playwright.sync_api import Page
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 import config
 from core.browser import human_delay, is_login_page_url
 
 logger = logging.getLogger(__name__)
+
+SAVE_TIMEOUT_MS = 8_000
 
 
 def refresh_profile(page: Page, *, dry_run: bool = False) -> bool:
@@ -87,6 +90,12 @@ def refresh_profile(page: Page, *, dry_run: bool = False) -> bool:
         save_btn.click()
         human_delay(2.0, 3.5)
 
+        # Naukri closes the editor once it has saved. If it is still open, nothing was saved.
+        try:
+            textarea.wait_for(state="hidden", timeout=SAVE_TIMEOUT_MS)
+        except PlaywrightTimeoutError:
+            logger.warning("Naukri did not confirm that the headline was saved.")
+            return False
         logger.info("Profile resume headline refreshed successfully.")
         return True
     except Exception as exc:

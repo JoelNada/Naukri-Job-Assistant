@@ -50,6 +50,8 @@ export interface Status {
     session: { logged_in?: boolean; checked_at?: string };
     browser: string | null;
     gemini: boolean;
+    /** The last real profile refresh. Empty until one has run. */
+    refresh: { ok?: boolean; at?: string; last_success?: string | null };
     resume: string | null;
   };
   update: { version: string; notes: string[] } | null;
@@ -60,6 +62,9 @@ export interface Status {
 export interface AppInfo {
   version: string;
   upgradedFrom: string | null;
+  windows: boolean;
+  /** Where keys and passwords are kept on this computer. */
+  secretStore: string;
 }
 export interface Kpi {
   value: number;
@@ -100,6 +105,9 @@ export interface Settings {
   headless: boolean;
   enable_profile_refresh: boolean;
   sidebar_expanded: boolean;
+  schedule_enabled: boolean;
+  schedule_time: string;
+  schedule_live: boolean;
   resume_path: string;
   gemini_model: string;
   smtp_host: string;

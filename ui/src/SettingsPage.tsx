@@ -30,7 +30,7 @@ export function SettingsPage() {
   const tabs = [["profile", "Profile & Gemini AI"], ["email", "Email notifications"]] as const;
   return (
     <div className="mx-auto max-w-4xl">
-      <PageHead title="Settings" note="Saved on this computer. Keys and passwords are kept in Windows Credential Manager.">
+      <PageHead title="Settings" note={`Saved on this computer. Keys and passwords are kept in ${info.secretStore}.`}>
         <span className="text-soft">Version {info.version}</span>
         <button type="button" className="btn" onClick={startTour}>What's new</button>
         <button type="button" className="btn" disabled={checking} onClick={() => void check()}>{checking ? "Checking" : "Check for updates"}</button>

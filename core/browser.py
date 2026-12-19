@@ -14,6 +14,7 @@ import subprocess
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
+from urllib.parse import urlsplit
 
 from playwright.sync_api import BrowserContext, Page, sync_playwright
 
@@ -107,10 +108,45 @@ def _detect_proxy() -> str:
     return ""
 
 
+def _is_pid_alive(pid: int) -> bool:
+    """Return True if a process with the given PID is currently running."""
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def _cleanup_stale_singleton_files(profile_dir: Path) -> None:
+    """Remove stale Chromium Singleton* files left behind after an unclean exit."""
+    for name in ("SingletonLock", "SingletonCookie", "SingletonSocket"):
+        path = profile_dir / name
+        if os.path.lexists(path):
+            try:
+                path.unlink()
+            except OSError:
+                pass
+
+
 def is_profile_in_use() -> bool:
     """Return True while a browser process holds the assistant's profile."""
     if platform.system() != "Windows":
-        return os.path.lexists(config.BROWSER_PROFILE_DIR / "SingletonLock")
+        lock = config.BROWSER_PROFILE_DIR / "SingletonLock"
+        if not os.path.lexists(lock):
+            return False
+        try:
+            target = os.readlink(lock)
+            pid_str = target.rsplit("-", 1)[-1]
+            pid = int(pid_str)
+        except (OSError, ValueError):
+            return True
+        if _is_pid_alive(pid):
+            return True
+        logger.info("Removing stale browser profile lock for dead PID %s", pid)
+        _cleanup_stale_singleton_files(config.BROWSER_PROFILE_DIR)
+        return False
     lockfile = config.BROWSER_PROFILE_DIR / "lockfile"
     if not lockfile.exists():
         return False
@@ -134,6 +170,8 @@ def launch_login_browser(url: str | None = None) -> subprocess.Popen:
         "--no-first-run",
         "--no-default-browser-check",
     ]
+    if platform.system() == "Linux":
+        cmd.append("--password-store=basic")
     proxy = _detect_proxy()
     if proxy:
         cmd.append(f"--proxy-server={proxy}")
@@ -179,6 +217,12 @@ def is_login_page_url(url: str) -> bool:
     """Return True if the URL indicates Naukri's login wall."""
     lowered = (url or "").lower()
     return "/nlogin" in lowered or "login" in lowered.split("?")[0].rstrip("/").split("/")[-1:]
+
+
+def is_naukri_url(url: str) -> bool:
+    """Return True for a page on Naukri itself, not one that only mentions it, like Google's sign-in page."""
+    host = (urlsplit(url or "").hostname or "").lower()
+    return host == "naukri.com" or host.endswith(".naukri.com")
 
 
 def is_access_denied(page: Page, status: int | None = None) -> bool:

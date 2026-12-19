@@ -15,6 +15,13 @@ from typing import Any, Callable
 
 import webview
 
+if sys.platform.startswith("linux"):
+    # Avoid QtWebEngine GPU/Wayland compositor flickering on Linux (e.g. Crostini).
+    os.environ.setdefault("PYWEBVIEW_GUI", "qt")
+    os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--disable-gpu --disable-gpu-compositing")
+    if os.environ.get("DISPLAY"):
+        os.environ.setdefault("QT_QPA_PLATFORM", "xcb")
+
 import config
 from core.browser import browser_name, is_profile_in_use
 from core.insights import build_insights, job_view
@@ -23,6 +30,8 @@ from core.notifier import _send_email, create_file_handler
 from core.interview_prep import generate_interview_prep
 from core.questionnaire import AiLimitError, build_candidate_context, extract_profile_and_keywords_from_resume, extract_resume_text
 from core.runner import AutomationRunner
+from core.schedule import FLAG, set_daily_run
+from core.secret_store import STORE_NAME
 from core.settings_form import SettingsError, merge_settings, settings_view
 from core.tracker import JobTracker
 from core.updates import APP_VERSION, UpdateChecker, upgraded_from
@@ -141,6 +150,7 @@ class Api:
             "session": self._tracker.get_session(),
             "browser": browser_name(),
             "gemini": bool(config.GEMINI_API_KEY),
+            "refresh": self._tracker.get_refresh(),
             "resume": Path(resume).name if resume and Path(resume).is_file() else None,
         }
 
@@ -148,6 +158,10 @@ class Api:
         notices = []
         if self._settings_damaged:
             notices.append({"page": "settings", "text": "Your settings file was damaged, so safe defaults were loaded. Check them before the next run."})
+        refresh = self._tracker.get_refresh()
+        if refresh and not refresh.get("ok"):
+            when = datetime.fromisoformat(refresh["at"])
+            notices.append({"page": "automation", "text": f"Your Naukri profile could not be refreshed on {when:%d %b}. You can update your headline on Naukri yourself."})
         unconfirmed = sum(r.get("status") == "unconfirmed" and not r.get("stage") for r in records)
         if unconfirmed:
             notices.append({"page": "applications", "text": f"{unconfirmed} application{'s' * (unconfirmed > 1)} not confirmed by Naukri. Check and update the stage."})
@@ -168,7 +182,7 @@ class Api:
     # ── Version ───────────────────────────────────────────────────────────────
     @_bridge
     def get_app_info(self) -> dict[str, Any]:
-        return {"version": APP_VERSION, "upgradedFrom": self._upgraded_from}
+        return {"version": APP_VERSION, "upgradedFrom": self._upgraded_from, "windows": sys.platform == "win32", "secretStore": STORE_NAME}
 
     @_bridge
     def mark_version_seen(self) -> None:
@@ -290,10 +304,15 @@ class Api:
 
     def _save(self, changes: dict[str, Any]) -> dict[str, Any]:
         with self._settings_lock:
-            self._cfg = merge_settings(self._cfg, changes)
+            merged = merge_settings(self._cfg, changes)
+            before, after = ((cfg.get("schedule_enabled"), cfg.get("schedule_time")) for cfg in (self._cfg, merged))
+            if before != after and (before[0] or after[0]):
+                # First, so a schedule the computer refuses is not shown as switched on.
+                set_daily_run(merged["schedule_time"] if merged["schedule_enabled"] else None)
+            self._cfg = merged
             stored = config.save_user_config(self._cfg)
         if not stored:
-            raise RuntimeError("Saved, but Windows did not accept your key or password. It works until you close the app.")
+            raise RuntimeError(f"Saved, but {STORE_NAME} did not accept your key or password. It works until you close the app.")
         return settings_view(self._cfg)
 
     @_bridge
@@ -346,12 +365,27 @@ def _fits_screen(width: int, height: int) -> bool:
     return not screens or (screens[0].width >= width and screens[0].height >= height + 48)
 
 
+def _repair_schedule(cfg: dict[str, Any]) -> None:
+    """Set the daily run again at each start: reinstalling or moving the app leaves the old one pointing nowhere."""
+    if not (cfg.get("schedule_enabled") and getattr(sys, "frozen", False)) or os.getenv("NAUKRI_DATA_DIR"):
+        return
+    try:
+        set_daily_run(cfg["schedule_time"])
+    except (OSError, ValueError, RuntimeError) as exc:
+        logger.warning("The daily run could not be set again: %s", exc)
+
+
 def main() -> None:
+    if FLAG in sys.argv[1:]:
+        from core.background import run_scheduled
+
+        sys.exit(run_scheduled())
     page = _resource_path("ui/dist/index.html")
     if not page.exists():
         sys.exit("The interface has not been built. Run: cd ui, then npm ci, then npm run build")
     api = Api(setup_logging())
     api._updates.start()
+    threading.Thread(target=_repair_schedule, args=(api._cfg,), daemon=True).start()
     api._window = webview.create_window(
         APP_TITLE,
         url=page.as_uri(),
@@ -363,7 +397,8 @@ def main() -> None:
         zoomable=True,  # Ctrl and + or - make everything larger or smaller
         background_color="#EDF1EF",
     )
-    webview.start(icon=str(_resource_path("assets/app_icon.ico")), debug=os.getenv("NAUKRI_UI_DEBUG") == "1")
+    icon = "assets/app_icon.ico" if sys.platform == "win32" else "assets/app_icon.png"
+    webview.start(icon=str(_resource_path(icon)), debug=os.getenv("NAUKRI_UI_DEBUG") == "1")
 
 
 if __name__ == "__main__":

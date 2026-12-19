@@ -38,3 +38,9 @@ class MemoryKeyring(KeyringBackend):
 
 MEMORY_KEYRING = MemoryKeyring()
 keyring.set_keyring(MEMORY_KEYRING)
+
+from core import ai  # noqa: E402  (settings are read when it loads, so after the folder above is set)
+
+# Waits are tested by their length, not by waiting.
+ai.LIMIT_WAITS = (0, 0, 0)
+ai.BUSY_WAIT = 0

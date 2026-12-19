@@ -1,12 +1,19 @@
 # -*- mode: python ; coding: utf-8 -*-
 """PyInstaller spec for Naukri Job Search & Application Assistant (no bundled Chromium, no personal data)."""
 
+import sys
+
 from PyInstaller.utils.hooks import collect_all
 
 playwright_datas, playwright_binaries, playwright_hidden = collect_all("playwright")
 keyring_datas, keyring_binaries, keyring_hidden = collect_all("keyring")
 genai_datas, genai_binaries, genai_hidden = collect_all("google.genai")
 pypdf_datas, pypdf_binaries, pypdf_hidden = collect_all("pypdf")
+
+if sys.platform == "win32":
+    system_hidden = ["keyring.backends.Windows", "clr"]
+else:
+    system_hidden = ["keyring.backends.SecretService", "secretstorage", "jeepney", "webview.platforms.qt"]
 
 a = Analysis(
     ["gui_app.py"],
@@ -20,13 +27,12 @@ a = Analysis(
     ],
     hiddenimports=[
         "playwright.sync_api",
-        "keyring.backends.Windows",
         "google.genai",
         "pypdf",
         "rapidfuzz",
         "webview",
-        "clr",
     ]
+    + system_hidden
     + playwright_hidden
     + keyring_hidden
     + genai_hidden

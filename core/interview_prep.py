@@ -7,7 +7,8 @@ import logging
 import re
 from typing import Any
 
-from core.questionnaire import AI_LIMIT_MESSAGE, AiLimitError, create_genai_client, is_ai_limit_error
+from core.ai import GATE
+from core.questionnaire import create_genai_client
 
 logger = logging.getLogger(__name__)
 
@@ -77,12 +78,6 @@ def generate_interview_prep(job: dict[str, Any], candidate_context: str, api_key
     if not api_key.strip():
         raise ValueError("Add and save your Gemini API key under Settings first.")
     client = create_genai_client(api_key.strip())
-    try:
-        response = client.models.generate_content(model=model or "gemini-3.8-flash", contents=build_prompt(job, candidate_context))
-    except Exception as exc:
-        if is_ai_limit_error(exc):
-            raise AiLimitError(AI_LIMIT_MESSAGE) from exc
-        raise
-    prep = parse_prep(response.text or "")
+    prep = parse_prep(GATE.send(client, build_prompt(job, candidate_context), model, in_run=False))
     prep["from_description"] = bool(str(job.get("description") or "").strip())
     return prep

@@ -11,11 +11,12 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import config
-from core import notifier, questionnaire, resume_matcher
+from core import ai, notifier, profile_refresher, questionnaire, resume_matcher
+from core.job_scraper import JobListing
 from core.applier import _extract_current_drawer_question, _fill_drawer_answer
 from core.questionnaire import QuestionItem, QuestionnaireSolver, extract_profile_and_keywords_from_resume, extract_resume_text
 from core.profile_refresher import refresh_profile
-from core.resume_matcher import extract_job_description_from_page, score_resume_job_match
+from core.resume_matcher import MatchScore, extract_job_description_from_page, score_jobs
 from tests.test_browser_flows import BrowserTestCase
 
 
@@ -78,7 +79,75 @@ class TestAiAnswers(unittest.TestCase):
                         solver.solve(QuestionItem("Do you know Python?"))
                     with self.assertRaises(questionnaire.AiLimitError):
                         solver.solve(QuestionItem("Do you know Java?"))
-                self.assertEqual(client.models.generate_content.call_count, 1)
+                # Asked again after each wait, then never again in this run.
+                self.assertEqual(client.models.generate_content.call_count, 1 + len(ai.LIMIT_WAITS))
+
+
+class TestGeminiLimits(unittest.TestCase):
+    """The error texts are shaped like Gemini's own. Every limit is worded the same; only the details differ."""
+
+    START = "429 RESOURCE_EXHAUSTED. You exceeded your current quota, please check your plan and billing details. "
+
+    def setUp(self) -> None:
+        ai.GATE.reset()
+        self.addCleanup(ai.GATE.reset)
+
+    def limit(self, details: str) -> SimpleNamespace_error:
+        error = SimpleNamespace_error(429)
+        error.args = (self.START + details,)
+        return error
+
+    def test_only_a_short_limit_is_waited_for(self) -> None:
+        per_minute = "'quotaId': 'GenerateRequestsPerMinutePerProjectPerModel-FreeTier', 'quotaValue': '10'"
+        with patch.object(ai, "LIMIT_WAITS", (15.0, 30.0, 60.0)):
+            self.assertEqual(ai.wait_for_limit(self.limit(per_minute + " Please retry in 21.5s."), 0), 22.5)
+            self.assertEqual(ai.wait_for_limit(self.limit(per_minute + ", 'retryDelay': '40s'"), 0), 41)
+            self.assertEqual([ai.wait_for_limit(self.limit(per_minute), n) for n in range(4)], [15, 30, 60, None])
+            for used_up in ("'quotaId': 'GenerateRequestsPerDayPerProjectPerModel-FreeTier'", "limit: 0", "Please retry in 3600s."):
+                self.assertIsNone(ai.wait_for_limit(self.limit(used_up), 0), used_up)
+
+    def test_a_per_minute_limit_does_not_end_ai_for_the_run(self) -> None:
+        waits: list[float] = []
+        client = ai_replying()
+        client.models.generate_content.side_effect = [self.limit("RequestsPerMinute"), SimpleNamespace(text="Yes"), SimpleNamespace(text="No")]
+        with patch.object(ai.GATE, "on_wait", waits.append), patch.object(questionnaire, "create_genai_client", return_value=client), patch.object(questionnaire, "_LEGACY_QA_RULES", []):
+            solver = QuestionnaireSolver(gemini_api_key="test")
+            self.assertEqual(solver.solve(QuestionItem("Do you know Python?")).answer, "Yes")
+            self.assertEqual(solver.solve(QuestionItem("Do you know Java?")).answer, "No")
+        self.assertEqual(len(waits), 1)
+
+    def test_a_daily_limit_is_asked_only_once(self) -> None:
+        client = ai_replying(error=self.limit("'quotaId': 'GenerateRequestsPerDayPerProjectPerModel-FreeTier'"))
+        with self.assertRaises(ai.AiLimitError):
+            ai.GATE.send(client, "Hi")
+        self.assertEqual(client.models.generate_content.call_count, 1)
+
+    def test_later_requests_keep_to_the_pace_gemini_allows(self) -> None:
+        client = ai_replying()
+        error = self.limit("'quotaId': 'GenerateRequestsPerMinutePerProjectPerModel-FreeTier', 'quotaValue': '10'")
+        client.models.generate_content.side_effect = [error, *[SimpleNamespace(text="ok")] * 2]
+        with patch.object(ai, "pause") as pause:
+            ai.GATE.send(client, "Hi")
+            ai.GATE.send(client, "Hi")
+        # No time passes while pause is replaced, so the second request is two six-second steps away.
+        self.assertEqual([round(call.args[0]) for call in pause.call_args_list if call.args[0] > 1], [6, 12])
+
+    def test_a_busy_server_is_asked_once_more(self) -> None:
+        client = ai_replying()
+        client.models.generate_content.side_effect = [SimpleNamespace_error(503), SimpleNamespace(text="ok")]
+        self.assertEqual(ai.GATE.send(client, "Hi"), "ok")
+        client = ai_replying(error=SimpleNamespace_error(503))
+        with self.assertRaises(SimpleNamespace_error):
+            ai.GATE.send(client, "Hi")
+        self.assertEqual(client.models.generate_content.call_count, 2)
+
+    def test_the_same_question_is_asked_once_per_run(self) -> None:
+        client = ai_replying("Yes")
+        with patch.object(questionnaire, "create_genai_client", return_value=client), patch.object(questionnaire, "_LEGACY_QA_RULES", []):
+            solver = QuestionnaireSolver(gemini_api_key="test")
+            for _ in range(3):
+                self.assertEqual(solver.solve(QuestionItem("Do you know Python?")).answer, "Yes")
+        self.assertEqual(client.models.generate_content.call_count, 1)
 
 
 class TestResume(unittest.TestCase):
@@ -113,16 +182,30 @@ class TestResume(unittest.TestCase):
 
 
 class TestMatchScore(unittest.TestCase):
-    def score(self, client: MagicMock) -> tuple[int, str]:
+    def score(self, client: MagicMock, jobs: int = 1) -> list[MatchScore]:
+        listed = [(JobListing(str(n), "Python Developer", "Acme", "", "", "", "q"), "Python and Django") for n in range(jobs)]
         with patch.object(resume_matcher, "create_genai_client", return_value=client):
-            return score_resume_job_match("Python Django", "Python Developer", "Acme", "Python and Django", "key")
+            return score_jobs("Python Django", listed, "key")
 
     def test_ai_score_is_kept_within_bounds(self) -> None:
-        self.assertEqual(self.score(ai_replying(json.dumps({"score": 250, "reason": "Great"}))), (100, "Great"))
+        reply = json.dumps([{"job": 1, "score": 250, "reason": "Great"}])
+        self.assertEqual(self.score(ai_replying(reply)), [MatchScore(100, "Great")])
+
+    def test_several_jobs_share_one_request(self) -> None:
+        client = ai_replying(json.dumps([{"job": n, "score": n * 10, "reason": "ok"} for n in (3, 1, 2)]))
+        self.assertEqual([s.score for s in self.score(client, 3)], [10, 20, 30])
+        self.assertEqual(client.models.generate_content.call_count, 1)
+
+    def test_a_job_the_ai_left_out_or_repeated_is_compared_by_words(self) -> None:
+        reply = json.dumps([{"job": 1, "score": 90}, {"job": 2, "score": 90}, {"job": 2, "score": 10}, {"job": 9, "score": 90}, "x"])
+        scores = self.score(ai_replying(reply), 3)
+        self.assertEqual([s.final for s in scores], [True, False, False])
 
     def test_words_are_compared_when_the_ai_fails(self) -> None:
         for client in (ai_replying(error=RuntimeError("server error")), ai_replying("no score here")):
-            self.assertIn("Keyword overlap", self.score(client)[1])
+            [score] = self.score(client)
+            self.assertIn("Keyword overlap", score.reason)
+            self.assertFalse(score.final, "a rough score must not be remembered")
 
     def test_a_used_up_key_is_not_scored_by_keywords(self) -> None:
         # A keyword score could skip a good job as a low match only because the AI was unavailable.
@@ -130,8 +213,9 @@ class TestMatchScore(unittest.TestCase):
             self.score(ai_replying(error=RuntimeError("429 Too Many Requests")))
 
     def test_nothing_to_compare(self) -> None:
-        self.assertEqual(score_resume_job_match(" ", "Dev", "Acme", "text")[0], 0)
-        self.assertEqual(score_resume_job_match("Python", "", "Acme", "")[0], 0)
+        for resume, title in ((" ", "Dev"), ("Python", "")):
+            [score] = score_jobs(resume, [(JobListing("1", title, "Acme", "", "", "", "q"), "")], "")
+            self.assertEqual(score.score, 0)
 
 
 class TestFilling(BrowserTestCase):
@@ -183,11 +267,11 @@ class TestFilling(BrowserTestCase):
 
 
 class TestProfileRefresh(BrowserTestCase):
-    def refresh(self, headline: str, dry_run: bool = False) -> bool:
+    def refresh(self, headline: str, dry_run: bool = False, closes: str = "true") -> bool:
         self.serve(
             '<div class="resumeHeadline"><span class="edit" onclick="document.getElementById(\'e\').hidden=false">edit</span></div>'
             f'<div id="e" class="resumeHeadlineEdit" hidden><textarea>{headline}</textarea>'
-            "<button onclick=\"window.saved=document.querySelector('textarea').value\">Save</button></div>"
+            f"<button onclick=\"window.saved=document.querySelector('textarea').value;document.getElementById('e').hidden={closes}\">Save</button></div>"
         )
         return refresh_profile(self.page, dry_run=dry_run)
 
@@ -201,6 +285,10 @@ class TestProfileRefresh(BrowserTestCase):
         self.assertIsNone(self.page.evaluate("window.saved ?? null"))
         self.assertFalse(self.refresh(""))
         self.assertIsNone(self.page.evaluate("window.saved ?? null"))
+
+    def test_a_save_naukri_did_not_accept_is_a_failure(self) -> None:
+        with patch.object(profile_refresher, "SAVE_TIMEOUT_MS", 300):
+            self.assertFalse(self.refresh("Python developer", closes="false"))
 
     def test_changed_page(self) -> None:
         self.serve("<p>New design</p>")

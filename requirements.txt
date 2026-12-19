@@ -474,7 +474,7 @@ keyring==25.7.0 \
 more-itertools==11.2.1 \
     --hash=sha256:35a7377edd1dd6608dcb2cdf534ded55ea32d49448875ad042cd3f879fb1ded0 \
     --hash=sha256:cbf08fd0af284dc69718b9b76a8e6203df624d70209ea511e4219d350c856f63
-packaging==26.4 ; sys_platform == 'openbsd6' \
+packaging==26.4 ; sys_platform == 'linux' or sys_platform == 'openbsd6' \
     --hash=sha256:81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2 \
     --hash=sha256:c4b671c41ddb9bf26e543c37723610d28fb6bf7affc4da17cf048d419d2c062a
 playwright==1.65.3 \
@@ -698,6 +698,103 @@ pyobjc-framework-webkit==13.1 ; sys_platform == 'darwin' \
 pypdf==7.3.1 \
     --hash=sha256:2068a8b29c28e498eb1c1fe531c53ef8f9be323252cb42fb9b3d1d3190ea91c3 \
     --hash=sha256:b4ff1c72c540a8491e7bab197e34eb4f21db5d92e4c962a66b1cf4abf336e234
+pyqt6==6.7.1 ; platform_machine == 'aarch64' and sys_platform == 'linux' \
+    --hash=sha256:0adb7914c732ad1dee46d9cec838a98cb2b11bc38cc3b7b36fbd8701ae64bf47 \
+    --hash=sha256:2d771fa0981514cb1ee937633dfa64f14caa902707d9afffab66677f3a73e3da \
+    --hash=sha256:3672a82ccd3a62e99ab200a13903421e2928e399fda25ced98d140313ad59cb9 \
+    --hash=sha256:7f397f4b38b23b5588eb2c0933510deb953d96b1f0323a916c4839c2a66ccccc \
+    --hash=sha256:c2f202b7941aa74e5c7e1463a6f27d9131dbc1e6cabe85571d7364f5b3de7397 \
+    --hash=sha256:f053378e3aef6248fa612c8afddda17f942fb63f9fe8a9aeb2a6b6b4cbb0eba9 \
+    --hash=sha256:fa3954698233fe286a8afc477b84d8517f0788eb46b74da69d3ccc0170d3714c
+pyqt6==6.12.1 ; platform_machine != 'aarch64' and sys_platform == 'linux' \
+    --hash=sha256:04d189a18acdd8d5d64f3e99152af42381f26761f1e84c049dec317efe5372a9 \
+    --hash=sha256:17bb18b3ae953ab54b23026291ecea2579b028597b56c281a752c8ed66dd1a58 \
+    --hash=sha256:86f77dcb30882014fce9fe0912d9d7aed7f20f17b957b7c5fb0ee67410e89870 \
+    --hash=sha256:91c3a6a520f3e35e022bb7e05a6bf7d47d5b25eb0f0d6ca9c734c18d12d470ff \
+    --hash=sha256:b432aa5ffbdaf90a0b909fd47cb1aa908808ae20928561beed0db9fe2ac6347e \
+    --hash=sha256:f3c5588b42e786e25d94e070366762225a863de77c884a6aabc7553a9eeb98ad
+pyqt6-qt6==6.7.3 ; platform_machine == 'aarch64' and sys_platform == 'linux' \
+    --hash=sha256:36ea0892b8caeb983af3f285f45fb8dfbb93cfd972439f4e01b7efb2868f6230 \
+    --hash=sha256:50c7482bcdcf2bb78af257fb10ed8b582f8daf91d829782393bc50ac5a0a900c \
+    --hash=sha256:8551732984fb36a5f4f3db51eafc4e8e6caf18617365830285306f2db17a94c2 \
+    --hash=sha256:cb525fdd393332de60887953029276a44de480fce1d785251ae639580f5e7246 \
+    --hash=sha256:f517a93b6b1a814d4aa6587adc312e812ebaf4d70415bb15cfb44268c5ad3f5f
+pyqt6-qt6==6.12.1 ; platform_machine != 'aarch64' and sys_platform == 'linux' \
+    --hash=sha256:1ab5f90b863cbc074f8f097a9ddf8bfff7efa6a3048e4bb59bb94fc904a5ac91 \
+    --hash=sha256:2281045392c42924108d954b66f7dbd2b4f4c87f16c2dac5ee54c7be285d1a99 \
+    --hash=sha256:2a5fcffb71a07cb434485004fd7ad83e76766de08142cc30802f9fd386f00ecb \
+    --hash=sha256:33208952342131e0477a461e31c654b679fa71b2b32af96422587ed0ea3e47ca \
+    --hash=sha256:79ffa2afd4d196bd24ea91c798927b047f15a2cda24fdcab5b1b96df2c84d1ef \
+    --hash=sha256:d33dbe32aa5bd9d49dba3ca65b1b96875bf9888447ec3b291253725cad5b7cb2
+pyqt6-sip==13.13.1 ; sys_platform == 'linux' \
+    --hash=sha256:19262605e2a3bc62284f118efdc0cd2db891bfbdb4d5c98b497df4efd2eac80b \
+    --hash=sha256:2f4e822dc7f10f8170da56a961a09a974e3fcb0c4ae6c5347fe3d18b608f0d06 \
+    --hash=sha256:402926d57bd15ba41d21e269b6941ad949f60b5e0ce53146a5914771cd2be3b0 \
+    --hash=sha256:439404e590625a20fc64377ce07d441ae44e40b75e09570f64cc4387e665b50a \
+    --hash=sha256:4a751c542ffb7afcc945eb824fc3fa3c3dae002c91fe5c1da86a5a567c6271b9 \
+    --hash=sha256:50b6d3a20076457ac1675a235721947b6fd9493017d36b6ef42397a8f38da0f6 \
+    --hash=sha256:52c10777e7eee608dca24d7ef0a8b19e675c9dca30cd4c2f962d6d17ed50ff75 \
+    --hash=sha256:5413111b1d3bf4e6672b97bfb2cc47eaa781d8e215d96ea2c62733e1373dfe4f \
+    --hash=sha256:5417e01a4b3079d60dc9401739c1a851ec7a2267b67b5cc57424a202b6f75044 \
+    --hash=sha256:5fbfdfd31a2983cc32e629b531cc3c05e210cd30cb6f3a189894b2876655c37a \
+    --hash=sha256:6478e99eb2a096160987bf4e789fe81e70cf80eeb672a0fae7fedfafe33860f7 \
+    --hash=sha256:70feff48f32a860ca41303ee9afd0a193ac0a970f5c508e052c91c6de2192583 \
+    --hash=sha256:748b2d4c238fc1b9c1d37fc702050c481fd83be81909112e079bb8f32b937e99 \
+    --hash=sha256:83c3c9cb93b6c631af7048084fb0f234b610a01edbf9b2b44c4ee4bda4197efe \
+    --hash=sha256:85922d8a3b5f0836e0da1a094871b9ba0d6728b2505825b9e7e20273636ca2cc \
+    --hash=sha256:867f86e43666c6f8f98ca3a78a2ca8702e8feb9b776b671488461e8eda5ec899 \
+    --hash=sha256:8c3ca59c49c39dc518193384ea3d2e842b168c0d5562a5834d22d177cee94369 \
+    --hash=sha256:8e60f616d766142f641ebe1d5b2953271a381d1541785d348d18ea9de92014c7 \
+    --hash=sha256:944ba044d08efc227498f25810fc24fbdcd2852dc529feb0f966647fe35e57bc \
+    --hash=sha256:9ac602ce5b603994708c9c54ebab00af73ab66490e58da9b28c19a2f095c936b \
+    --hash=sha256:9ce18cb83284bc233366b9337cdf1dcefd4054aeaa87f9b76650aba240b6193d \
+    --hash=sha256:a8a6758e3c49da9106887d6ce53231aa8434736985a3aa4db15927b713bc8f50 \
+    --hash=sha256:c3bbc6d119c581d3f90a5c3cfc97025e6ae2ccc5bfc87a2fa68fe3d72ec2e631 \
+    --hash=sha256:c813c6fa69493763487873202ff3d62cf064025cd38925b42cbc071c2eaed39b \
+    --hash=sha256:de44a446767ee232f7d94f189124bb483c2bd63ae52166d29b5e7687691164aa \
+    --hash=sha256:e1f66f2b06e3de46e6b416ad5cade2c348a818059b5ff2c1431e843307ea9f4b \
+    --hash=sha256:e52f87f5417b0a335e6f7f8921e3611632868f956267830150b0e467674867a6 \
+    --hash=sha256:f2f18b1410676b6a7651862ce99d17ba56b7c113fdbae2c231b395d69f0224d3 \
+    --hash=sha256:f3c7709d928b40aec5aad21edfed16996d180d4471e386dd2356dec76a4b1bd8 \
+    --hash=sha256:fa8342720a6239112ca6e57316d5e988d6b6342424fe863b392597d68a3848ef
+pyqt6-webengine==6.7.0 ; platform_machine == 'aarch64' and sys_platform == 'linux' \
+    --hash=sha256:098b5f8d5903a3091010098694f84dd786cca878ee28a5a3ce651507d5d65468 \
+    --hash=sha256:1a3df9d6ac2dfa1bb3b826f3926c13db5b6d427e96e8d574c5aa5445a8b13db8 \
+    --hash=sha256:68edc7adb6d9e275f5de956881e79cca0d71fad439abeaa10d823bff5ac55001 \
+    --hash=sha256:b4272943ef8c71b77d2421409982ddef56ff4c97be415b808f09b3507991460b \
+    --hash=sha256:e79191e626303b11ae9a3ee98e70160f50bc90a9c4df92df17bade8290e139e8
+pyqt6-webengine==6.140.1 ; platform_machine != 'aarch64' and sys_platform == 'linux' \
+    --hash=sha256:016e6f2831923ffd7cdef3f3ccffaecc6dd3077a5eab7a8f1751ec968102d747 \
+    --hash=sha256:0fa8633bb373d4606a9c39a036749542d33f81b156e6e3ad9ab5e86641985391 \
+    --hash=sha256:411ea16bf1d7f59bb085d4ab7b0af3e4f8e51a24af13da0be4cb2c93d9e9930d \
+    --hash=sha256:48aba612359aebb73dd0e03540e8db9d16eedd10b4449c7e1a010337f552f7ac \
+    --hash=sha256:7e8b228d2f35806b50135b8fdc7572f3deea09263d2fe878d2fcae8c47c30f72 \
+    --hash=sha256:9836d982a2178f7c0ec604290a78f2de5ab1712108fcc4afa3ca9db95484856a
+pyqt6-webengine-qt6==6.7.3 ; platform_machine == 'aarch64' and sys_platform == 'linux' \
+    --hash=sha256:304b0eda7cbd0bb6dd20428a5ac6bb627d7836e3e1baad483f48dcd0faa862c8 \
+    --hash=sha256:68812b2a5d0d417ce32dc4d11a304e7838e02c51013712e7533faf03448672d9 \
+    --hash=sha256:8f254cf647e90c3a7d43ee6ccb57c4e3b260620d60ca77ac1829f3030de57d12 \
+    --hash=sha256:acbc53c350d8154bbd3c159918379dba24096caa790c6dd5721c67577e63f0af \
+    --hash=sha256:eaba7cc77178449f59f1301925c48846f0cd0318036e3866631d910bd2c97275
+pyqt6-webengine-qt6==6.140.0 ; platform_machine != 'aarch64' and sys_platform == 'linux' \
+    --hash=sha256:1771f0699ff968e08ab1962252468c0b921c94cab56ecda6d7e8c4cb6b0eda41 \
+    --hash=sha256:2f854e680661f6c550dd4cabda069957bdc76b392a683a596bfb0d20365f7573 \
+    --hash=sha256:3421f0b6b74697c05216b773ec52c5128d091016f101c7183eee172bbb275133 \
+    --hash=sha256:4a7ca830da1458427289bc988e53c6669b18011556f37ea17bec24c6fbc52f90 \
+    --hash=sha256:84461679ac1fb0b4f32c2cea4cc73ce2c234b58e6a8d491a48ea7c0e3e586c9b \
+    --hash=sha256:9025bb98de6977a88fd02ae7e79745fc52a7de1e7d6719b37fe767adbe5b7923 \
+    --hash=sha256:9a88ae357ebd5cd454c811397f45e3690c8b4570f2065e4c92eadfe25fa9de62 \
+    --hash=sha256:b9a1dc319066a3812f8408d2bbf4cdcaa8b2dbd4e9ebe5764608c2b0d9b964ce \
+    --hash=sha256:cc098447011bece0abd8b6fded02058de5b7687af7e8e659f1a9d705546317e5 \
+    --hash=sha256:d03c1e54d3517a455ad6b10ea1e0fee334015def3e490fc70c355aaa2bbc55e6 \
+    --hash=sha256:d14a3f57c425bd14ff2435a4e69c02737b26a9a7d5acb227b11babeff97295d6 \
+    --hash=sha256:ee0f4e285ea5e0e973fb75b41c76a26ed3c7c19911eea7d1d42db6743ca10dc7
+pyqt6-webenginesubwheel-qt6==6.7.3 ; platform_machine == 'aarch64' and sys_platform == 'linux' \
+    --hash=sha256:1746049e382471c1346a3d1a034c4c34a994b66f833c79945127e562c6c044a8 \
+    --hash=sha256:59414eca4c67a3cd2b97f993f8df284480817b0d69ea45ca9922be2157b2a87f \
+    --hash=sha256:60a82726a5f87d788455fe7609df2c791507da64a9b6cefd5e9b590978da184b \
+    --hash=sha256:92f95f4adf9c12014088054800bb42e4fa63abfedf480b82e83cfb7a25714539 \
+    --hash=sha256:e400ce9a4b661f0cc074cf2eaf3643412d8d7b68c010630b7a12a8d2a5e1d980
 python-dotenv==1.2.4 \
     --hash=sha256:42269a8a5b3fd54ffa6f3d84b18abed50064717576b4ecf03dc4a55d8aa04fdc \
     --hash=sha256:f0d53e69935a851c0dcc78f3ab7aaccd8cabef0b92382b576b824212902873c0
@@ -710,7 +807,7 @@ pywebview==6.2.1 \
 pywin32-ctypes==0.2.3 ; sys_platform == 'win32' \
     --hash=sha256:8a1513379d709975552d202d942d9837758905c8d01eb82b8bcc30918929e7b8 \
     --hash=sha256:d162dc04946d704503b2edc4d55f3dba5c1d539ead017afa00142c38b9885755
-qtpy==2.4.3 ; sys_platform == 'openbsd6' \
+qtpy==2.4.3 ; sys_platform == 'linux' or sys_platform == 'openbsd6' \
     --hash=sha256:72095afe13673e017946cc258b8d5da43314197b741ed2890e563cf384b51aa1 \
     --hash=sha256:db744f7832e6d3da90568ba6ccbca3ee2b3b4a890c3d6fbbc63142f6e4cdf5bb
 rapidfuzz==3.14.7 \

@@ -1,12 +1,13 @@
 # Project brief
 
 Where the Naukri Job Assistant stands, what has not been tried for real, and what to build next.
-Last updated 12 Dec 2026. Version 2.0.0, branch `new-interface` (not pushed yet).
+Last updated 15 Dec 2026. Version 2.1.0.
 
 ## Where it stands
 
-All work so far is committed on `new-interface`. The last commit makes Stop work mid-job, makes runs
-crash-safe and makes the interface fit any window size.
+Version 2.1.0 waits out Gemini's per-minute limit, applies to the best matches first, remembers low
+matches, reports a failed profile refresh, can run every day while closed, and adds a ChromeOS package.
+GitHub builds and tries the installers on every push, and publishes them when a version tag is pushed.
 
 | Quality gate | Status | Evidence or gap |
 |---|---|---|
@@ -17,13 +18,16 @@ crash-safe and makes the interface fit any window size.
 | WCAG 2.2 AA, keyboard and screen reader | Nearly | No automatic findings; keyboard checked on every page. Not tried with a screen reader. |
 | No secrets in plain text; scans pass | Pass | Cookies encrypted on disk, history scanned, no known vulnerable packages. |
 | Reviewed; CI green; core coverage 80% or more | Nearly | 114 tests pass, 84% core coverage. CI runs for the first time on push. No second reviewer yet. |
-| Signed build, locked packages, install tested | Not met | Packages locked. No signing certificate, installer not built, no clean-PC test. |
+| Signed build, locked packages, install tested | Not met | Packages locked. No signing certificate, Clean install tried by GitHub on every push. |
 
 ## Never tried for real
 
 - Logging in and running against the real Naukri site, in dry run or live.
 - Real Gemini answers, real summary emails, a real update from a GitHub release.
-- The Windows installer, and install, upgrade and uninstall on a clean PC.
+- Upgrading and uninstalling on a clean PC.
+- The ChromeOS package on a real Chromebook. It is only tried on the same Linux, Debian 12 and 13.
+- A daily run started by Windows or Linux itself. Tests check the command and the settings, not the clock.
+- Which job wins when Naukri's search page shows key skills: its layout was not checked against the live site.
 
 ## Next: test with the owner's account
 
@@ -44,10 +48,8 @@ the first gives the others reliable data.
 1. **Live status from Naukri.** Read Naukri's Applied Jobs page and update each application's stage
    (applied, viewed, shortlisted, rejected). This also settles "Not confirmed" applications.
    Done when: a sync updates stages without ever adding a job Naukri does not list.
-2. **Scheduled background runs.** A setting in the app to run on a schedule (for example jobs posted
-   in the last 24 to 48 hours, every morning), using Windows Task Scheduler and the existing daily
-   limit. Done when: a scheduled run happens with the app closed, respects the limit and shows in
-   run history.
+2. **Scheduled background runs.** Built in 2.1.0 (Automation page, "Run every day"). Left to do: see one
+   start by itself on the owner's PC and on a Chromebook.
 3. **NVite matching and auto-apply.** Read NVites (recruiter invitations), score each against the
    resume, skip those below the match threshold, and apply to the rest through the normal flow.
    Done when: every NVite gets a score and a reason, and only matching ones are applied to.

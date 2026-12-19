@@ -33,6 +33,8 @@ class JobListing:
     experience: str
     url: str
     query: str
+    skills: tuple[str, ...] = ()  # shown on the search results card, when Naukri shows them
+    summary: str = ""
 
 
 def _slugify(text: str) -> str:
@@ -182,6 +184,10 @@ def _scrape_cards_on_page(page: Page, query: str, max_age_hours: float | None = 
                     logger.debug("Skipping '%s' (%s > %.1fh limit).", title, posted_text, max_age_hours)
                     continue
 
+            skills = [text.strip() for text in card.locator("ul.tags-gt li, .tag-li").all_inner_texts()]
+            summary_el = card.locator(".job-desc").first
+            summary = (summary_el.inner_text() if summary_el.count() > 0 else "").strip()
+
             listings.append(
                 JobListing(
                     job_id=job_id,
@@ -191,6 +197,8 @@ def _scrape_cards_on_page(page: Page, query: str, max_age_hours: float | None = 
                     experience=experience,
                     url=href,
                     query=query,
+                    skills=tuple(dict.fromkeys(skill for skill in skills if skill)),
+                    summary=summary[:500],
                 )
             )
         except Exception as exc:
