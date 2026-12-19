@@ -8,7 +8,7 @@ import logging
 import math
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import config
 from core.ai import GATE, AiLimitError, fallback_configured
