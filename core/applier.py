@@ -5,13 +5,12 @@ from __future__ import annotations
 import logging
 import json
 import re
-from dataclasses import dataclass
 from typing import Callable
 from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import Locator, Page
 
-import config
+from core.ai import AiLimitError
 from core.browser import (
     SessionExpiredError,
     SiteBlockedError,
@@ -20,11 +19,18 @@ from core.browser import (
     is_login_page_url,
     is_naukri_url,
 )
+from core.form_filler import (
+    DEFAULT_DISALLOWED_PROMPTS as DISALLOWED_PROMPTS,
+    close_container_safely,
+    extract_question_from_container,
+    fill_question_answer as _fill_drawer_answer,
+    safe_click as _safe_click,
+)
 from core.job_scraper import JobListing, is_external_apply_label
-from core.ai import AiLimitError
+from core.portals.base import ApplyOutcome
 from core.questionnaire import QuestionItem, QuestionnaireSolver
-from core.stopping import RunStopped, check_stop
 from core.resume_matcher import extract_job_description_from_page
+from core.stopping import RunStopped, check_stop
 
 logger = logging.getLogger(__name__)
 
@@ -32,17 +38,17 @@ logger = logging.getLogger(__name__)
 BLOCKED_STREAK_LIMIT = 2
 BLOCKED_RUN_MESSAGE = "Naukri is refusing access, so the run was stopped. Wait a while before trying again."
 
+# Places that list other jobs, whose "Applied" labels say nothing about this one.
+_OTHER_JOBS = "aside *, article *, li *, [data-job-id] *, [class*='similar' i] *, [class*='recommend' i] *, .chatbot_Drawer *"
 
-@dataclass(frozen=True)
-class ApplyOutcome:
-    """Result of attempting to apply to a single Naukri job."""
-
-    status: str  # "applied", "dry_run", "skipped_external", "skipped_low_match", "skipped_unknown_question",
-    # "already_applied_on_site", "unconfirmed" (clicked, but no proof it was submitted), "blocked", "failed",
-    # "ai_limit" (the user's AI key hit its limit, so the user must apply themselves), "ready" (from check_job)
-    reason: str = ""
-    match_score: int | None = None
-    description: str = ""  # key skills and job description, kept for interview preparation
+_NAUKRI_PROMPT_SELECTOR = ".botMsg .msg, .botItem .botMsg, .botItem .msg, .question, legend, .qs-label, p.msg"
+_NAUKRI_CLOSE_SELECTORS = (
+    "button.crossIcon",
+    ".crossIcon",
+    "button[aria-label='Close']",
+    "button:has-text('Cancel')",
+    "button:has-text('Close')",
+)
 
 
 def _find_apply_button(page: Page) -> tuple[Locator | None, str]:
@@ -55,21 +61,10 @@ def _find_apply_button(page: Page) -> tuple[Locator | None, str]:
     except Exception as exc:
         logger.debug("No primary apply button, trying other layouts: %s", exc)
 
-    already_applied = page.locator(
-        "span:has-text('Applied'), button:has-text('Applied'), #already-applied"
-    ).first
-    try:
-        if already_applied.is_visible(timeout=1_500):
-            txt = (already_applied.inner_text() or "").strip()
-            if txt.lower() == "applied":
-                return already_applied, txt
-    except Exception:
-        pass
-
     selectors = [
-        "button:has-text('Apply on company site')",
-        "button:has-text('Apply')",
-        "a:has-text('Apply on company site')",
+        f"button:not({_OTHER_JOBS}):has-text('Apply on company site')",
+        f"a:not({_OTHER_JOBS}):has-text('Apply on company site')",
+        f"button:not({_OTHER_JOBS}):has-text('Apply')",
     ]
     for selector in selectors:
         loc = page.locator(selector).first
@@ -78,6 +73,17 @@ def _find_apply_button(page: Page) -> tuple[Locator | None, str]:
                 return loc, (loc.inner_text() or "").strip()
         except Exception:
             continue
+
+    already_applied = page.locator(
+        f":is(span, button, #already-applied):not({_OTHER_JOBS})"
+    ).filter(has_text=_APPLIED_LABEL).first
+    try:
+        if already_applied.is_visible(timeout=1_500):
+            txt = (already_applied.inner_text() or "").strip()
+            if txt.lower() == "applied":
+                return already_applied, txt
+    except Exception:
+        pass
 
     return None, ""
 
@@ -106,10 +112,6 @@ def _is_save_apply_success(url: str, job_id: str) -> bool:
         return False
 
 
-# Places that list other jobs, whose "Applied" labels say nothing about this one.
-_OTHER_JOBS = "aside *, article *, li *, [data-job-id] *, [class*='similar' i] *, [class*='recommend' i] *, .chatbot_Drawer *"
-
-
 def _confirmation_signals(page: Page) -> set[str]:
     """Return which on-page signs of a submitted application are currently visible."""
     candidates = {
@@ -129,246 +131,37 @@ def _confirmation_signals(page: Page) -> set[str]:
     return found
 
 
-DISALLOWED_PROMPTS = {
-    "yes", "no", "save", "next", "submit", "skip", "continue", "cancel", "apply", "applied"
-}
-
-
 def _extract_current_drawer_question(drawer: Locator) -> tuple[QuestionItem | None, Locator | None]:
     """Extract the active unanswered question and its input container from a Naukri chatbot/modal."""
-    # Naukri chatbot messages place the bot prompt in bot message containers.
-    # Note: <label> is deliberately excluded so option labels (e.g. 'Yes'/'No') are never mistaken for questions.
-    prompt_candidates = drawer.locator(
-        ".botMsg .msg, .botItem .botMsg, .botItem .msg, .question, legend, .qs-label, p.msg"
+    return extract_question_from_container(
+        drawer,
+        _NAUKRI_PROMPT_SELECTOR,
+        disallowed_prompts=DISALLOWED_PROMPTS,
     )
-    prompt_text = ""
-    count = prompt_candidates.count()
-    for idx in range(count - 1, -1, -1):
-        try:
-            txt = (prompt_candidates.nth(idx).inner_text() or "").strip()
-            if txt and len(txt) > 3 and txt.lower() not in DISALLOWED_PROMPTS:
-                prompt_text = txt
-                break
-        except Exception:
-            continue
-
-    if not prompt_text:
-        return None, None
-
-    # Inspect active input area inside the drawer/footer.
-    # 1. Radio buttons (including custom-styled hidden radio inputs with visible labels)
-    radio_options = _extract_choice_labels(drawer, "radio")
-    if radio_options:
-        return QuestionItem(prompt=prompt_text, input_type="radio", options=radio_options), drawer
-
-    # 2. Dropdown <select>
-    select_el = drawer.locator("select:visible").first
-    if select_el.count() > 0:
-        options = [
-            (opt.inner_text() or "").strip()
-            for opt in select_el.locator("option").all()
-            if (opt.inner_text() or "").strip() and "select" not in (opt.inner_text() or "").strip().lower()
-        ]
-        return QuestionItem(prompt=prompt_text, input_type="select", options=options), select_el
-
-    # 3. Checkboxes (including custom-styled hidden checkbox inputs with visible labels)
-    checkbox_options = _extract_choice_labels(drawer, "checkbox")
-    if checkbox_options:
-        return QuestionItem(prompt=prompt_text, input_type="checkbox", options=checkbox_options), drawer
-
-    # 4. Textarea
-    textarea_el = drawer.locator("textarea:visible").first
-    if textarea_el.count() > 0:
-        return QuestionItem(prompt=prompt_text, input_type="textarea"), textarea_el
-
-    # 5. Text / number / contenteditable inputs (MUST be checked BEFORE hidden file inputs!)
-    text_input = drawer.locator(
-        "input[type='text']:visible, input[type='number']:visible, "
-        "input:not([type]):visible, div[contenteditable='true']:visible"
-    ).first
-    if text_input.count() > 0:
-        input_type_attr = (text_input.get_attribute("type") or "text").lower()
-        return QuestionItem(
-            prompt=prompt_text,
-            input_type="number" if input_type_attr == "number" else "text",
-        ), text_input
-
-    # 6. File upload — only when no text/choice input is active AND prompt/visible control asks for a file
-    file_input = drawer.locator("input[type='file']").first
-    if file_input.count() > 0:
-        prompt_lower = prompt_text.lower()
-        is_file_prompt = any(
-            kw in prompt_lower for kw in ("upload", "attach", "resume", "cv", "document", "file")
-        )
-        if file_input.is_visible() or is_file_prompt:
-            return QuestionItem(prompt=prompt_text, input_type="file"), file_input
-
-    return None, None
-
-
-def _get_choice_label_element_and_text(container: Locator, inp: Locator) -> tuple[Locator | None, str]:
-    """Find the visible label element and text associated with a radio/checkbox input."""
-    try:
-        inp_id = inp.get_attribute("id")
-        if inp_id:
-            lbl = container.locator(f"label[for='{inp_id}']").first
-            if lbl.count() > 0 and lbl.is_visible():
-                txt = (lbl.inner_text() or "").strip()
-                if txt:
-                    return lbl, txt
-        parent_lbl = inp.locator("xpath=ancestor::label[1]")
-        if parent_lbl.count() > 0 and parent_lbl.is_visible():
-            txt = (parent_lbl.inner_text() or "").strip()
-            if txt:
-                return parent_lbl, txt
-        sibling_lbl = inp.locator("xpath=following-sibling::label[1]")
-        if sibling_lbl.count() > 0 and sibling_lbl.is_visible():
-            txt = (sibling_lbl.inner_text() or "").strip()
-            if txt:
-                return sibling_lbl, txt
-        if inp.is_visible():
-            val = (inp.get_attribute("value") or "").strip()
-            if val:
-                return inp, val
-    except Exception:
-        pass
-    return None, ""
-
-
-def _extract_choice_labels(container: Locator, input_type: str) -> list[str]:
-    """Read visible option labels associated with radio or checkbox inputs."""
-    labels: list[str] = []
-    inputs = container.locator(f"input[type='{input_type}']")
-    for idx in range(inputs.count()):
-        inp = inputs.nth(idx)
-        _el, label_text = _get_choice_label_element_and_text(container, inp)
-        if label_text and label_text not in labels:
-            labels.append(label_text)
-    return labels
-
-
-def _select_single_choice(drawer: Locator, input_type: str, target_answer: str) -> bool:
-    """Click/check a single radio or checkbox matching target_answer."""
-    norm_target = target_answer.strip().lower()
-    inputs = drawer.locator(f"input[type='{input_type}']")
-
-    # Exact matches only: 'No' must never select 'Not sure'.
-    for idx in range(inputs.count()):
-        inp = inputs.nth(idx)
-        click_el, label_text = _get_choice_label_element_and_text(drawer, inp)
-        val = (inp.get_attribute("value") or "").strip().lower()
-        if label_text.lower() == norm_target or val == norm_target:
-            if click_el is not None:
-                try:
-                    click_el.click()
-                    return True
-                except Exception:
-                    pass
-            try:
-                inp.check(force=True)
-                return True
-            except Exception:
-                pass
-
-    return False
-
-
-def _fill_drawer_answer(drawer: Locator, question: QuestionItem, target: Locator, answer: str) -> bool:
-    """Apply the resolved answer into the active questionnaire input widget."""
-    try:
-        if question.input_type == "radio":
-            return _select_single_choice(drawer, "radio", answer)
-
-        if question.input_type == "checkbox":
-            # Support single or comma/semicolon-separated multi-select answers
-            parts = [p.strip() for p in answer.replace(";", ",").split(",") if p.strip()]
-            if not parts:
-                return False
-            # Every part must be ticked: half of an answer is a different answer.
-            return all([_select_single_choice(drawer, "checkbox", part) for part in parts])
-
-        if question.input_type == "select":
-            target.select_option(label=answer)
-            return True
-
-        if question.input_type == "file":
-            later_btn = drawer.locator(
-                "button, a, [role='button'], span, div, p, label"
-            ).filter(
-                has_text=re.compile(
-                    r"(?:i['’]?ll\s*do\s*(?:it\s*)?later|upload\s*later|do\s*it\s*later)",
-                    re.IGNORECASE,
-                )
-            ).last
-            if later_btn.count() > 0:
-                _safe_click(later_btn)
-                logger.info("Clicked 'I'll do it later' / 'Upload later' for resume prompt.")
-                human_delay(1.0, 1.8)
-                return True
-
-            resume_path = config.RESUME_PATH
-            if resume_path and resume_path.exists():
-                try:
-                    target.set_input_files(str(resume_path))
-                except Exception:
-                    drawer.locator("input[type='file']").first.set_input_files(str(resume_path))
-                logger.info("Uploaded resume file: %s", resume_path)
-                human_delay(2.5, 3.5)
-                return True
-            logger.warning("Resume file not found at %s and no 'Upload later' button found.", config.RESUME_PATH)
-            return False
-
-        tag_name = target.evaluate("el => el.tagName.toLowerCase()")
-        if tag_name in ("input", "textarea"):
-            target.fill(answer)
-        else:
-            target.click()
-            target.fill(answer)
-        return True
-    except Exception as exc:
-        logger.warning("Failed to fill answer '%s' for '%s': %s", answer, question.prompt, exc)
-        return False
-
-
-def _safe_click(locator: Locator) -> None:
-    """Click an element cleanly using force=True, falling back to native DOM evaluate click."""
-    try:
-        locator.click(force=True, timeout=1_500)
-        return
-    except Exception:
-        pass
-    try:
-        locator.evaluate("el => el.click()")
-        return
-    except Exception:
-        pass
-    try:
-        locator.dispatch_event("click")
-    except Exception:
-        pass
 
 
 def _close_drawer_safely(page: Page, drawer: Locator) -> None:
     """Close an open questionnaire drawer without submitting."""
-    close_selectors = [
-        "button.crossIcon",
-        ".crossIcon",
-        "button[aria-label='Close']",
-        "button:has-text('Cancel')",
-        "button:has-text('Close')",
-    ]
-    for sel in close_selectors:
-        btn = drawer.locator(sel).first
-        try:
-            if btn.is_visible(timeout=1_000):
-                _safe_click(btn)
-                return
-        except Exception:
-            continue
+    close_container_safely(page, drawer, _NAUKRI_CLOSE_SELECTORS)
+
+
+def _find_questionnaire_drawer(page: Page) -> Locator | None:
+    """Return the active questionnaire drawer/modal, ignoring unrelated cookie/promo dialogs."""
+    specific = page.locator(".chatbot_Drawer, [class*='chatbot_Drawer'], .apply-questionnaire-modal").first
     try:
-        page.keyboard.press("Escape")
+        if specific.is_visible(timeout=4_000):
+            return specific
     except Exception:
         pass
+    dialog = page.locator("div[role='dialog']:visible").first
+    try:
+        if dialog.count() > 0 and dialog.is_visible(timeout=500):
+            has_form = dialog.locator(f"input, textarea, select, {_NAUKRI_PROMPT_SELECTOR}").count() > 0
+            if has_form:
+                return dialog
+    except Exception:
+        pass
+    return None
 
 
 def _open_job(page: Page, job: JobListing) -> tuple[ApplyOutcome | None, Locator | None, str]:
@@ -516,16 +309,14 @@ def apply_to_job(
             return settle_and_return("applied", "Instant apply succeeded")
 
         # Handle intermediate Naukri questionnaire drawer/modal if it appeared
-        drawer = page.locator(".chatbot_Drawer, [class*='chatbot_Drawer'], .apply-questionnaire-modal, div[role='dialog']").first
-        try:
-            if not drawer.is_visible(timeout=4_000):
-                if is_confirmed_applied():
-                    return settle_and_return("applied", "Instant apply succeeded")
-                return settle_and_return("unconfirmed", "Clicked Apply but saw no confirmation")
-        except Exception:
+        drawer = _find_questionnaire_drawer(page)
+        if drawer is None:
+            if is_confirmed_applied():
+                return settle_and_return("applied", "Instant apply succeeded")
             return settle_and_return("unconfirmed", "Clicked Apply but saw no confirmation")
 
         # Iterate through questionnaire steps (up to 15 questions max safety limit)
+        last_question_sig: tuple[str, str, tuple[str, ...]] | None = None
         for step in range(15):
             if is_confirmed_applied():
                 return settle_and_return("applied", f"Submitted after {step} question(s)")
@@ -543,6 +334,12 @@ def apply_to_job(
                         return settle_and_return("applied", f"Submitted after {step} question(s)")
                     human_delay(1.0, 1.5)
                 break
+
+            question_sig = (question.prompt, question.input_type, tuple(question.options))
+            if question_sig == last_question_sig:
+                logger.warning("Questionnaire stuck on repeated prompt for job %s: '%s'", job.job_id, question.prompt)
+                break
+            last_question_sig = question_sig
 
             try:
                 resolution = solver.solve(question)
@@ -597,7 +394,10 @@ def apply_to_job(
         return settle_and_return("unconfirmed", "Answered the questionnaire but saw no confirmation")
     except (Exception, RunStopped) as exc:
         if not clicked_apply:
-            page.remove_listener("response", _on_response)
+            try:
+                page.remove_listener("response", _on_response)
+            except Exception:
+                pass
             raise
         if isinstance(exc, RunStopped):
             # The click cannot be taken back, so give Naukri a moment to say whether it counted.

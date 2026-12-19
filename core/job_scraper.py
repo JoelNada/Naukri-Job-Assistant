@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import re
-from dataclasses import dataclass
 from typing import Callable
 
 from playwright.sync_api import Page
@@ -12,29 +11,19 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 import config
 from core.browser import SessionExpiredError, SiteBlockedError, human_delay, is_access_denied, is_login_page_url
+from core.portals.base import (
+    EXTERNAL_APPLY_PHRASES as EXTERNAL_APPLY_PHRASES,
+    JobListing as JobListing,
+    is_external_apply_label as is_external_apply_label,
+    parse_posted_age_hours as parse_posted_age_hours,
+)
 
 logger = logging.getLogger(__name__)
 
-EXTERNAL_APPLY_PHRASES = (
-    "apply on company site",
-    "company site",
-    "apply on employer site",
+_POSTED_FALLBACK_RE = re.compile(
+    r"\b(?:just now|today|yesterday|few (?:sec|min|hour|hr)s? ago|\d+\s*\+?\s*(?:min|hr|hour|day|week|month)s?\s*ago)\b",
+    re.IGNORECASE,
 )
-
-
-@dataclass(frozen=True)
-class JobListing:
-    """Metadata for a scraped Naukri job card."""
-
-    job_id: str
-    title: str
-    company: str
-    location: str
-    experience: str
-    url: str
-    query: str
-    skills: tuple[str, ...] = ()  # shown on the search results card, when Naukri shows them
-    summary: str = ""
 
 
 def _slugify(text: str) -> str:
@@ -51,12 +40,6 @@ def extract_job_id_from_url(url: str) -> str:
         return match.group(1)
     digits = re.search(r"(\d{8,})", url)
     return digits.group(1) if digits else ""
-
-
-def is_external_apply_label(button_text: str) -> bool:
-    """Return True if a button label indicates an external company-site application."""
-    normalized = re.sub(r"\s+", " ", (button_text or "").strip().lower())
-    return any(phrase in normalized for phrase in EXTERNAL_APPLY_PHRASES)
 
 
 def build_search_url(
@@ -83,10 +66,23 @@ CARD_SELECTOR = "div.srp-jobtuple-wrapper, article.jobTuple, [data-job-id]"
 FIRST_TITLE_SELECTOR = ".srp-jobtuple-wrapper a.title, .jobTuple a.title, [data-job-id] a.title"
 
 
+def _is_disabled_link(locator) -> bool:
+    """Return True when a pagination link is visibly disabled."""
+    try:
+        if locator.get_attribute("disabled") is not None:
+            return True
+        if (locator.get_attribute("aria-disabled") or "").strip().lower() == "true":
+            return True
+        classes = (locator.get_attribute("class") or "").lower()
+        return "disabled" in classes
+    except Exception:
+        return False
+
+
 def _go_to_next_page(page: Page) -> bool:
     """Click Naukri's own Next link. Opening a '-2' address directly can show page 1 again."""
     next_link = page.locator("a:has-text('Next')").last
-    if next_link.count() == 0:
+    if next_link.count() == 0 or _is_disabled_link(next_link):
         return False
     try:
         before = page.locator(FIRST_TITLE_SELECTOR).first.get_attribute("href")
@@ -100,28 +96,6 @@ def _go_to_next_page(page: Page) -> bool:
         return False
     human_delay(2.5, 4.5)
     return True
-
-
-def parse_posted_age_hours(text: str) -> float | None:
-    """Return the oldest a job can be, in hours, given Naukri's posted label (None if unreadable).
-
-    Naukri rounds down to whole days, so '1 Day Ago' can mean anything up to 48 hours.
-    Labels for the current day carry no exact hour and count as fresh.
-    """
-    low = (text or "").strip().lower()
-    if re.search(r"just now|today|few (sec|min|hour|hr)", low):
-        return 0.0
-    if "yesterday" in low:
-        return 48.0
-    m = re.search(r"(\d+)\s*\+?\s*(min|hr|hour|day|week|month)", low)
-    if not m:
-        return None
-    value, unit = float(m.group(1)), m.group(2)
-    if unit == "min":
-        return value / 60.0
-    if unit in ("hr", "hour"):
-        return value
-    return (value + 1) * {"day": 24.0, "week": 168.0, "month": 720.0}[unit]
 
 
 def _scrape_cards_on_page(page: Page, query: str, max_age_hours: float | None = None) -> list[JobListing]:
@@ -143,6 +117,7 @@ def _scrape_cards_on_page(page: Page, query: str, max_age_hours: float | None = 
 
     listings: list[JobListing] = []
     count = cards.count()
+    unreadable_dates = 0
     for idx in range(count):
         card = cards.nth(idx)
         try:
@@ -176,8 +151,13 @@ def _scrape_cards_on_page(page: Page, query: str, max_age_hours: float | None = 
             if max_age_hours is not None:
                 post_el = card.locator("span.job-post-day, .job-post-day, span[class*='post-day']").first
                 posted_text = (post_el.inner_text() if post_el.count() > 0 else "").strip()
+                if not posted_text:
+                    card_text = (card.inner_text() or "").strip()
+                    fallback = _POSTED_FALLBACK_RE.search(card_text)
+                    posted_text = fallback.group(0) if fallback else ""
                 posted_hours = parse_posted_age_hours(posted_text)
                 if posted_hours is None:
+                    unreadable_dates += 1
                     logger.warning("Skipping '%s': could not read when it was posted ('%s').", title, posted_text)
                     continue
                 if posted_hours > max_age_hours:
@@ -204,6 +184,14 @@ def _scrape_cards_on_page(page: Page, query: str, max_age_hours: float | None = 
         except Exception as exc:
             logger.debug("Failed to parse job card #%d: %s", idx, exc)
             continue
+
+    if count >= 3 and unreadable_dates >= count * 0.8:
+        logger.warning(
+            "Could not read posted dates on %d of %d Naukri cards for '%s'; the page layout may have changed.",
+            unreadable_dates,
+            count,
+            query,
+        )
 
     return listings
 

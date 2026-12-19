@@ -23,12 +23,20 @@ if sys.platform.startswith("linux"):
         os.environ.setdefault("QT_QPA_PLATFORM", "xcb")
 
 import config
+from core.ai import has_any_ai
 from core.browser import browser_name, is_profile_in_use
 from core.insights import build_insights, job_view
 from core.job_export import export_jobs_csv
 from core.notifier import _send_email, create_file_handler
 from core.interview_prep import generate_interview_prep
-from core.questionnaire import AiLimitError, build_candidate_context, extract_profile_and_keywords_from_resume, extract_resume_text
+from core.portals.registry import get_portal, is_implemented_portal, portal_display_name
+from core.questionnaire import (
+    AiLimitError,
+    build_candidate_context,
+    extract_profile_and_keywords_from_resume,
+    extract_resume_text,
+    save_user_answer,
+)
 from core.runner import AutomationRunner
 from core.schedule import FLAG, set_daily_run
 from core.secret_store import STORE_NAME
@@ -111,12 +119,30 @@ class Api:
     def get_status(self) -> dict[str, Any]:
         """Small and cheap: the page asks for this every second."""
         runner = self._runner
+        portals = [pid for pid in config.ENABLED_PORTALS if is_implemented_portal(pid)] or ["naukri"]
+        portal_quotas: dict[str, dict[str, int]] = {}
+        total_used = 0
+        total_cap = 0
+        for pid in portals:
+            cap_info = get_portal(pid).capabilities
+            limits = config.get_portal_limits(
+                pid,
+                default_cap=cap_info.default_daily_cap,
+                default_delay=cap_info.default_delay_range,
+                supports_refresh=cap_info.supports_profile_refresh,
+            )
+            used = self._tracker.get_today_cap_usage(platform=pid)
+            cap = int(limits["daily_cap"])
+            portal_quotas[pid] = {"used": used, "cap": cap}
+            total_used += used
+            total_cap += cap
         return {
             "state": runner.state,
             "dryRun": runner.dry_run,
             "message": runner.message,
             "activity": list(runner.activity)[-50:],
-            "quota": {"used": self._tracker.get_today_cap_usage(), "cap": config.DAILY_CAP},
+            "quota": {"used": total_used, "cap": total_cap},
+            "portalQuotas": portal_quotas,
             "setup": self._setup(),
             "update": self._updates.available,
             "revision": self._tracker.revision,
@@ -148,9 +174,11 @@ class Api:
         resume = str(self._cfg.get("resume_path") or "")
         return {
             "session": self._tracker.get_session(),
+            "sessions": self._tracker.get_sessions(),
             "browser": browser_name(),
-            "gemini": bool(config.GEMINI_API_KEY),
+            "gemini": has_any_ai(),
             "refresh": self._tracker.get_refresh(),
+            "refreshes": self._tracker.get_refreshes(),
             "resume": Path(resume).name if resume and Path(resume).is_file() else None,
         }
 
@@ -158,19 +186,26 @@ class Api:
         notices = []
         if self._settings_damaged:
             notices.append({"page": "settings", "text": "Your settings file was damaged, so safe defaults were loaded. Check them before the next run."})
-        refresh = self._tracker.get_refresh()
-        if refresh and not refresh.get("ok"):
-            when = datetime.fromisoformat(refresh["at"])
-            notices.append({"page": "automation", "text": f"Your Naukri profile could not be refreshed on {when:%d %b}. You can update your headline on Naukri yourself."})
+        refreshes = self._tracker.get_refreshes()
+        if not refreshes and self._tracker.get_refresh():
+            refreshes = {"naukri": self._tracker.get_refresh()}
+        for pid, refresh in refreshes.items():
+            if refresh and not refresh.get("ok"):
+                when = datetime.fromisoformat(refresh["at"])
+                name = portal_display_name(pid)
+                notices.append({"page": "automation", "text": f"Your {name} profile could not be refreshed on {when:%d %b}. You can update your headline on {name} yourself."})
         unconfirmed = sum(r.get("status") == "unconfirmed" and not r.get("stage") for r in records)
         if unconfirmed:
-            notices.append({"page": "applications", "text": f"{unconfirmed} application{'s' * (unconfirmed > 1)} not confirmed by Naukri. Check and update the stage."})
-        limited = sum(r.get("status") == "ai_limit" and not r.get("stage") for r in records)
+            notices.append({"page": "applications", "text": f"{unconfirmed} application{'s' * (unconfirmed > 1)} not confirmed by the portal. Check and update the stage."})
+        limited = sum(r.get("status") == "ai_limit" and not r.get("stage") and not r.get("dismissed") for r in records)
         if limited:
             notices.append({"page": "discover", "text": f"{limited} job{'s' * (limited > 1)} left for you: your Gemini API limit was reached. Apply from Action required."})
-        unanswered = sum(r.get("status") == "skipped_unknown_question" for r in records)
+        unanswered = sum(r.get("status") == "skipped_unknown_question" and not r.get("stage") and not r.get("dismissed") for r in records)
         if unanswered:
-            notices.append({"page": "settings", "text": f"{unanswered} job{'s' * (unanswered > 1)} skipped because a question could not be answered. Complete your profile."})
+            notices.append({"page": "discover", "text": f"{unanswered} job{'s' * (unanswered > 1)} skipped on an unknown question. Answer and save it in Action required."})
+        blocked = sum(r.get("status") == "blocked" and not r.get("stage") and not r.get("dismissed") for r in records)
+        if blocked:
+            notices.append({"page": "discover", "text": f"{blocked} job{'s' * (blocked > 1)} needed verification on the portal. Open from Action required."})
         now = datetime.now()
         for r in records:
             if r.get("stage") == "interview" and r.get("interview_at"):
@@ -204,21 +239,21 @@ class Api:
 
     # ── Automation ────────────────────────────────────────────────────────────
     @_bridge
-    def start_run(self, dry_run: bool) -> None:
+    def start_run(self, dry_run: bool, portals: list[str] | None = None) -> None:
         # Anything but an explicit False is a dry run.
-        self._runner.start(dry_run is not False)
+        self._runner.start(dry_run is not False, portals=portals)
 
     @_bridge
     def stop_run(self) -> None:
         self._runner.stop()
 
     @_bridge
-    def open_login(self) -> None:
-        self._runner.open_login()
+    def open_login(self, portal_id: str = "naukri") -> None:
+        self._runner.open_login(portal_id or "naukri")
 
     @_bridge
-    def check_login(self) -> None:
-        self._runner.check_login()
+    def check_login(self, portal_id: str = "naukri") -> None:
+        self._runner.check_login(portal_id or "naukri")
 
     # ── Jobs ──────────────────────────────────────────────────────────────────
     @_bridge
@@ -226,15 +261,28 @@ class Api:
         self._tracker.set_stage(job_id, stage, interview_at)
         prep = (self._tracker.get_job(job_id) or {}).get("prep")
         # Reaching the interview stage starts preparation on its own, once, when an AI key is saved.
-        if stage == "interview" and config.GEMINI_API_KEY and (not prep or prep.get("error")):
+        if stage == "interview" and has_any_ai() and (not prep or prep.get("error")):
             self._start_prep(job_id)
+
+    @_bridge
+    def dismiss_job(self, job_id: str) -> None:
+        self._tracker.set_dismissed(job_id, True)
+
+    @_bridge
+    def save_question_answer(self, question: str, answer: str, job_id: str = "") -> None:
+        save_user_answer(question, answer)
+        if job_id:
+            try:
+                self._tracker.set_dismissed(job_id, True)
+            except ValueError:
+                pass
 
     @_bridge
     def prepare_interview(self, job_id: str) -> None:
         if not self._tracker.get_job(job_id):
             raise ValueError("That job is no longer in your history.")
-        if not config.GEMINI_API_KEY:
-            raise ValueError("Add and save your Gemini API key under Settings first.")
+        if not has_any_ai():
+            raise ValueError("Add and save your Gemini API key (or a backup AI provider) under Settings first.")
         self._start_prep(job_id)
 
     def _start_prep(self, job_id: str) -> None:
@@ -265,7 +313,11 @@ class Api:
     @_bridge
     def add_application(self, job: dict[str, str]) -> str:
         fields = {key: str(job.get(key) or "") for key in ("title", "company", "url", "day")}
-        return self._tracker.add_application(**fields, stage=str(job.get("stage") or "applied"))
+        return self._tracker.add_application(
+            **fields,
+            stage=str(job.get("stage") or "applied"),
+            platform=str(job.get("platform") or "manual"),
+        )
 
     @_bridge
     def remove_application(self, job_id: str) -> None:
@@ -325,13 +377,22 @@ class Api:
         resume = str(self._cfg.get("resume_path") or "")
         if not resume or not Path(resume).is_file():
             raise ValueError("Choose your resume first.")
-        if not config.GEMINI_API_KEY:
-            raise ValueError("Add and save your Gemini API key first.")
+        if not has_any_ai():
+            raise ValueError("Add and save your Gemini API key (or a backup AI provider) first.")
         found = extract_profile_and_keywords_from_resume(Path(resume), config.GEMINI_API_KEY, config.GEMINI_MODEL)
+        profile_keys = (
+            "full_name",
+            "current_company",
+            "current_title",
+            "total_experience",
+            "current_location",
+            "work_authorization",
+            "linkedin_url",
+            "github_url",
+            "skills",
+        )
         changes: dict[str, Any] = {
-            "candidate_profile": {
-                key: found[key] for key in ("full_name", "total_experience", "current_location", "skills") if str(found.get(key) or "").strip()
-            }
+            "candidate_profile": {key: found[key] for key in profile_keys if str(found.get(key) or "").strip()}
         }
         if isinstance(found.get("search_queries"), list) and any(str(q).strip() for q in found["search_queries"]):
             changes["search_queries"] = found["search_queries"]

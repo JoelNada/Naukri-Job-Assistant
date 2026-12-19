@@ -7,7 +7,7 @@ import logging
 import re
 from typing import Any
 
-from core.ai import GATE
+from core.ai import GATE, fallback_configured
 from core.questionnaire import create_genai_client
 
 logger = logging.getLogger(__name__)
@@ -75,9 +75,10 @@ def build_prompt(job: dict[str, Any], candidate_context: str) -> str:
 
 def generate_interview_prep(job: dict[str, Any], candidate_context: str, api_key: str, model: str) -> dict[str, Any]:
     """Return interview preparation for one job. Raises AiLimitError when the key is out of quota."""
-    if not api_key.strip():
-        raise ValueError("Add and save your Gemini API key under Settings first.")
-    client = create_genai_client(api_key.strip())
+    key = api_key.strip()
+    if not key and not fallback_configured():
+        raise ValueError("Add and save your Gemini API key (or a backup AI provider) under Settings first.")
+    client = create_genai_client(key) if key else None
     prep = parse_prep(GATE.send(client, build_prompt(job, candidate_context), model, in_run=False))
     prep["from_description"] = bool(str(job.get("description") or "").strip())
     return prep

@@ -13,13 +13,18 @@ from save_session import run_interactive_login
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Search Naukri and apply once, without the window")
+    parser = argparse.ArgumentParser(description="Search your enabled job portals and apply once, without the window")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="Test search, filtering, and forms without submitting.")
     mode.add_argument("--live", action="store_true", help="Submit real applications, overriding the saved dry-run setting.")
     parser.add_argument("--limit", type=int, default=None, help="Apply to at most this many jobs in this run.")
     parser.add_argument("--force", action="store_true", help="Run even if a live run already finished today.")
-    parser.add_argument("--login", action="store_true", help="Open a visible browser to log in to Naukri once.")
+    parser.add_argument("--login", action="store_true", help="Open a visible browser to log in to a portal once.")
+    parser.add_argument(
+        "--portal",
+        default="naukri",
+        help="Portal for --login (naukri, foundit, instahyre, cutshort, indeed, or 'all' for enabled portals).",
+    )
     parser.add_argument("--headed", action="store_true", help="Show the browser window during this run.")
     parser.add_argument("--skip-refresh", action="store_true", help="Skip the profile headline refresh.")
     parser.add_argument("--verbose", action="store_true", help="Write more detail to the log.")
@@ -32,7 +37,8 @@ def main(argv: list[str] | None = None) -> int:
     setup_logging(verbose=args.verbose)
 
     if args.login:
-        return 0 if run_interactive_login() else 1
+        targets = list(config.ENABLED_PORTALS) if args.portal == "all" else [args.portal]
+        return 0 if all(run_interactive_login(pid) for pid in targets) else 1
     if not has_saved_profile() and sys.stdin is not None and sys.stdin.isatty() and not run_interactive_login():
         return 1
     return run_once(

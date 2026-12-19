@@ -1,0 +1,23 @@
+Job Assistant (Multi-Portal: Naukri, Foundit, Instahyre, Cutshort, Indeed)
+==========================================================================
+
+What you need on Windows:
+- Python 3.11+ (https://www.python.org/downloads/ - check "Add python.exe to PATH")
+- Google Chrome or Microsoft Edge
+
+How to start:
+1. Unzip this folder anywhere on your PC (for example: Desktop\Job-Assistant).
+2. Double-click START_APP.bat.
+   - First launch takes 1-2 minutes while it installs Python packages into a local .venv folder.
+   - Node.js is NOT required (the desktop UI is already built inside ui\dist\).
+
+First-time setup inside the app:
+1. Follow the Getting Started strip at the top of the Dashboard.
+2. In Settings -> Profile, upload your resume and click "Fill from resume" (fills skills, title, company, LinkedIn & GitHub URLs), then add CTC and Notice Period.
+3. On Dashboard -> Automation control, toggle the websites you want to run and adjust each website's daily apply limit.
+4. Click Log in next to each enabled website under Automation status (or click Run on any logged-in website to run just that one site).
+5. Keep Dry run ON for your first run before switching to Live apply.
+
+Privacy note:
+- This zip contains no personal data, cookies, resumes, or API keys.
+- Everything you configure stays locally on your own PC under %LOCALAPPDATA%\NaukriJobAssistant.

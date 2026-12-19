@@ -61,10 +61,25 @@
 
 1. **Download** [`NaukriJobAssistant_Setup.exe`](https://github.com/JoelNada/Naukri-Job-Assistant/releases/latest/download/NaukriJobAssistant_Setup.exe) from the latest release.
 2. **Run it.** The installer needs no admin rights. If Windows shows *"Windows protected your PC"*, click **More info**, then **Run anyway**. This appears because the installer is not code-signed yet.
-3. **Open the app.** In **Settings**, add your resume (`.pdf` or `.docx`), your profile details and your Gemini API key.
-4. **Sign in to Naukri yourself.** On the **Dashboard**, click the **Naukri session** row and sign in in the window that opens. The app never sees your password.
-5. **Press Start for a dry run.** It searches and scores jobs but applies to nothing, so you can check the results first.
-6. **Switch to Live apply** when you are happy. The app asks you to confirm and never applies to more jobs a day than your daily limit (35 by default).
+3. **Open the app.** In **Settings**, add your resume (`.pdf` or `.docx`), your profile details (or click **Fill from resume**), and your Gemini API key.
+4. **Pick your job portals & sign in.** Under **Dashboard › Search & limits › Job portals**, choose any combination of **Naukri** (on by default), **Foundit**, **Instahyre**, **Cutshort**, and **Indeed**. Click **Log in** next to each enabled portal — the app never sees your passwords.
+5. **Press Start for a dry run.** It searches, filters (skipping cross-portal duplicates and any blocked companies/title words), and scores jobs without applying, so you can check the results first.
+6. **Switch to Live apply** when you are happy. The app asks you to confirm and respects per-portal daily limits.
+
+### Supported job portals
+
+| Portal | Discovery | Default daily cap | Profile refresh | Login |
+|---|---|---|---|---|
+| **Naukri** (default) | Keyword × city search | 35/day | Yes | Built-in browser |
+| **Foundit** | Keyword × city + freshness search | 25/day | Yes | Normal Chrome/Edge |
+| **Instahyre** | Curated feed + local keyword/city filter | 15/day | — | Built-in browser |
+| **Cutshort** | Hybrid (curated matches + search) | 15/day | — | Normal Chrome/Edge |
+| **Indeed (`in.indeed.com`)** | Search + SmartApply multi-step wizard | 15/day | — | Normal Chrome/Edge |
+
+- **Cross-portal deduplication:** Automatically skips the same company + role if you already applied on another portal within the last 30 days (configurable under **Advanced portal limits**).
+- **Fault isolation:** If one portal logs out or asks for verification (such as Cloudflare/CAPTCHA), only that portal stops while the remaining enabled portals continue.
+- **Answer & remember:** Unknown screening questions appear on **Action required** with an inline input so you can answer once and save it for future runs.
+- **CLI multi-portal login:** Run `python main.py --login --portal foundit` (or `--portal all` for every enabled portal).
 
 The app tells you when a new version is out. Installing it over the old one keeps your settings and history.
 
