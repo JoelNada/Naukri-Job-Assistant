@@ -72,7 +72,7 @@ class TestAiFallbackFixes(unittest.TestCase):
             patch.multiple(
                 config,
                 AI_FALLBACK_PROVIDER="groq",
-                AI_FALLBACK_API_KEY="gsk_secret1234567890",
+                AI_FALLBACK_API_KEY="gsk_secret1234567890",  # pragma: allowlist secret
                 AI_FALLBACK_MODEL="llama-3.3-70b-versatile",
                 AI_FALLBACK_BASE_URL="https://api.groq.com/openai/v1",
             ),
@@ -89,17 +89,17 @@ class TestAiFallbackFixes(unittest.TestCase):
 
     def test_http_error_redacts_api_key_and_rejects_remote_http(self) -> None:
         with self.assertRaises(ValueError):
-            ai.send_openai_compatible("hi", base_url="http://api.example.com/v1", model="m", api_key="secret-xyz")
+            ai.send_openai_compatible("hi", base_url="http://api.example.com/v1", model="m", api_key="secret-xyz")  # pragma: allowlist secret
         err = urllib.error.HTTPError(
             "https://api.groq.com/openai/v1/chat/completions",
             401,
             "Unauthorized",
             {},
-            io.BytesIO(b"Invalid key gsk_testsecret123456 provided"),
+            io.BytesIO(b"Invalid key gsk_testsecret123456 provided"),  # pragma: allowlist secret
         )
         with patch("urllib.request.urlopen", side_effect=err):
             with self.assertRaises(RuntimeError) as ctx:
-                ai.send_openai_compatible("hi", base_url="https://api.groq.com/openai/v1", model="m", api_key="gsk_testsecret123456")
+                ai.send_openai_compatible("hi", base_url="https://api.groq.com/openai/v1", model="m", api_key="gsk_testsecret123456")  # pragma: allowlist secret
         self.assertNotIn("gsk_testsecret123456", str(ctx.exception))
 
 
