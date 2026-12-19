@@ -396,8 +396,8 @@ class TestInterface(AppTestCase):
         expect(self.page.get_by_role("button", name="Show me")).to_be_focused()
         self.click("Show me")
         tour = self.page.get_by_role("dialog")
-        for step in range(1, 9):
-            expect(tour.get_by_text(f"{step} of 8")).to_be_visible()
+        for step in range(1, 7):
+            expect(tour.get_by_text(f"{step} of 6")).to_be_visible()
             self.page.wait_for_timeout(700)
             # The highlight must sit on a real section, and the top bar must stay in place.
             light, card = (self.page.locator(name).bounding_box() for name in (".tour-light", ".tour-card"))
@@ -405,7 +405,7 @@ class TestInterface(AppTestCase):
             self.assertEqual(self.page.locator("header").first.bounding_box()["y"], 0, step)
             self.assertGreaterEqual(card["x"], 0)
             self.assertLessEqual(card["y"] + card["height"], 940)
-            self.click("Next" if step < 8 else "Done")
+            self.click("Next" if step < 6 else "Done")
         expect(tour).to_have_count(0)
         expect(self.page.get_by_role("heading", name="Automation control")).to_be_visible()
         self.page.wait_for_timeout(300)
