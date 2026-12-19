@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import config
-from core.ai import GATE, AiLimitError
+from core.ai import GATE, AiLimitError, fallback_configured
 from core.questionnaire import create_genai_client
 
 if TYPE_CHECKING:
@@ -39,7 +39,7 @@ KEY_SKILLS_PREFIX = "Key Skills: "
 def _extract_key_skills(page: Page) -> list[str]:
     """Return the skill tags Naukri shows under a job's description."""
     try:
-        texts = page.locator("[class*='key-skill'] a, [class*='key-skill'] a span").all_inner_texts()
+        texts = page.locator("[class*='key-skill'] a").all_inner_texts()
     except Exception as exc:
         logger.debug("Could not read key skills: %s", exc)
         return []
@@ -56,7 +56,6 @@ def extract_job_description_from_page(page: Page, max_chars: int = 4000) -> str:
 def _extract_description(page: Page) -> str:
     selectors = [
         "[class*='JDC__dang-inner-html']",
-        ".styles_JDC__dang-inner-html__h0K4t",
         "section[class*='job-desc']",
         ".job-desc",
         "[class*='job-desc']",
@@ -123,7 +122,10 @@ class MatchScore:
 def score_key(resume_text: str) -> str:
     """Identify what a score depends on. A remembered score counts only while this stays the same."""
     digest = hashlib.sha256(resume_text.strip().encode("utf-8")).hexdigest()[:16]
-    return f"{digest}:{'ai' if config.GEMINI_API_KEY else 'words'}"
+    use_ai = (not getattr(config, "RESUME_MATCH_LOCAL_ONLY", False)) and (
+        bool(config.GEMINI_API_KEY) or fallback_configured()
+    )
+    return f"{digest}:{'ai' if use_ai else 'words'}"
 
 
 def quick_score(resume_text: str, job: JobListing) -> int:
@@ -168,19 +170,28 @@ def _parse_scores(raw: str, count: int) -> dict[int, MatchScore]:
 def score_jobs(resume_text: str, jobs: list[tuple[JobListing, str]], gemini_api_key: str | None = None) -> list[MatchScore]:
     """Score jobs (listing and description) against the resume, up to BATCH_SIZE in one request.
 
-    Falls back to comparing words if Gemini fails, but raises AiLimitError when the key is used up: a word
-    score then could skip a good job as a low match only because the AI was unavailable.
+    When RESUME_MATCH_LOCAL_ONLY is enabled, scores locally with zero AI calls. Otherwise falls back to
+    comparing words if AI fails, but raises AiLimitError when all configured AI capacity is used up.
     """
+    if getattr(config, "RESUME_MATCH_LOCAL_ONLY", False):
+        return [
+            MatchScore(*_fallback_keyword_score(resume_text, job.title, description), final=True)
+            for job, description in jobs
+        ]
+
     api_key = (config.GEMINI_API_KEY if gemini_api_key is None else gemini_api_key).strip()
+    use_fallback_direct = (not api_key) and fallback_configured()
     scores: dict[int, MatchScore] = {}
-    if api_key and jobs:
+    if (api_key or use_fallback_direct) and jobs:
         try:
-            scores = _parse_scores(GATE.send(create_genai_client(api_key), _batch_prompt(resume_text, jobs)), len(jobs))
+            client = create_genai_client(api_key) if api_key else None
+            scores = _parse_scores(GATE.send(client, _batch_prompt(resume_text, jobs)), len(jobs))
         except AiLimitError:
             raise
         except Exception as exc:
-            logger.warning("Gemini resume match scoring failed, comparing words instead: %s", exc)
+            logger.warning("AI resume match scoring failed, comparing words instead: %s", exc)
+    used_ai = bool(api_key or use_fallback_direct)
     return [
-        scores.get(number) or MatchScore(*_fallback_keyword_score(resume_text, job.title, description), final=not api_key)
+        scores.get(number) or MatchScore(*_fallback_keyword_score(resume_text, job.title, description), final=not used_ai)
         for number, (job, description) in enumerate(jobs, 1)
     ]

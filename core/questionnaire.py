@@ -12,7 +12,7 @@ from typing import Any
 from rapidfuzz import fuzz
 
 import config
-from core.ai import GATE, AiLimitError
+from core.ai import GATE, AiLimitError, fallback_configured
 
 logger = logging.getLogger(__name__)
 
@@ -99,6 +99,8 @@ def build_candidate_context(resume_text: str = "") -> str:
     profile = getattr(config, "CANDIDATE_PROFILE", {}) or {}
     label_map = [
         ("full_name", "Full Name"),
+        ("current_company", "Current Company"),
+        ("current_title", "Current Title"),
         ("total_experience", "Total Experience"),
         ("current_ctc", "Current CTC"),
         ("expected_ctc", "Expected CTC"),
@@ -106,6 +108,9 @@ def build_candidate_context(resume_text: str = "") -> str:
         ("current_location", "Current Location"),
         ("preferred_locations", "Preferred Locations"),
         ("willing_to_relocate", "Willing to Relocate"),
+        ("work_authorization", "Work Authorization"),
+        ("linkedin_url", "LinkedIn URL"),
+        ("github_url", "GitHub / Portfolio URL"),
         ("skills", "Key Skills"),
         ("additional_notes", "Additional Notes"),
     ]
@@ -131,21 +136,34 @@ def build_candidate_context(resume_text: str = "") -> str:
 
 
 # Facts only the candidate can state. The AI is never asked about them unless the user filled them in.
+_EXPECTED_CTC_RE = re.compile(r"\b(expected|desired|expecting)\b.*\b(ctc|salary|package|compensation|lpa)\b|\bectc\b")
+_CURRENT_CTC_EXPLICIT_RE = re.compile(r"\b(current|present|existing|last drawn)\b.*\b(ctc|salary|package|compensation|lpa)\b|\bcctc\b")
+_ANY_CTC_RE = re.compile(r"\b(ctc|salary|package|compensation|lpa)\b")
+
 PERSONAL_FACTS: list[tuple[str, str, str]] = [
-    ("expected_ctc", "Expected CTC", r"\b(expected|desired|expecting)\b.*\b(ctc|salary|package|compensation|lpa)\b|\bectc\b"),
-    ("current_ctc", "Current CTC", r"\b(ctc|salary|package|compensation|lpa)\b"),
     ("notice_period", "Notice Period", r"\bnotice\b|\b(how soon|when|earliest|days).*\bjoin|\bimmediate(ly)? join|\bjoin(er|ing)?\b.*\bimmediate"),
     ("willing_to_relocate", "Willing to Relocate", r"\brelocat"),
+    ("linkedin_url", "LinkedIn URL", r"\blinkedin\b.*\b(url|link|profile|id)\b|\b(url|link|profile)\b.*\blinkedin\b"),
+    ("github_url", "GitHub / Portfolio URL", r"\bgithub\b.*\b(url|link|profile|id|portfolio)\b|\b(url|link|profile|portfolio)\b.*\bgithub\b"),
 ]
 
 
+def _profile_filled(key: str) -> bool:
+    return bool(str(config.CANDIDATE_PROFILE.get(key, "") or "").strip())
+
+
 def missing_personal_fact(prompt: str) -> str | None:
-    """Return the profile field a question needs if the user has not filled it in."""
+    """Return the first required profile field a question needs that the user has not filled in."""
     norm = normalize_text(prompt)
+    asks_expected = bool(_EXPECTED_CTC_RE.search(norm))
+    asks_current = bool(_CURRENT_CTC_EXPLICIT_RE.search(norm)) or (bool(_ANY_CTC_RE.search(norm)) and not asks_expected)
+    if asks_expected and not _profile_filled("expected_ctc"):
+        return "Expected CTC"
+    if asks_current and not _profile_filled("current_ctc"):
+        return "Current CTC"
     for key, label, pattern in PERSONAL_FACTS:
-        if re.search(pattern, norm):
-            filled = str(config.CANDIDATE_PROFILE.get(key, "") or "").strip()
-            return None if filled else label
+        if re.search(pattern, norm) and not _profile_filled(key):
+            return label
     return None
 
 
@@ -303,9 +321,9 @@ class QuestionnaireSolver:
         return self._answers[key]
 
     def _ask_gemini(self, question: QuestionItem) -> ResolutionResult | None:
-        """Use Gemini AI to answer any screening question based on the user's resume & profile."""
+        """Use Gemini AI (or configured backup AI provider) to answer screening questions."""
         client = self._get_genai_client()
-        if client is None:
+        if client is None and not fallback_configured():
             return None
         if self.limit_hit:
             raise AiLimitError(self.limit_hit)
@@ -412,11 +430,63 @@ class QuestionnaireSolver:
 
         return None
 
+    def resolve_saved_answer(self, question: QuestionItem) -> ResolutionResult | None:
+        """Return a previously saved user answer matching this screening question."""
+        saved = load_saved_answers()
+        if not saved:
+            return None
+        norm_prompt = normalize_text(question.prompt)
+        if not norm_prompt:
+            return None
+
+        desired: str | None = saved.get(norm_prompt)
+        confidence = 100.0
+        source = "saved"
+        if desired is None:
+            best_score = 0.0
+            for stored_q, stored_a in saved.items():
+                if stored_q in norm_prompt or norm_prompt in stored_q:
+                    desired = stored_a
+                    confidence = 95.0
+                    break
+                score = float(fuzz.token_set_ratio(norm_prompt, stored_q))
+                if score > best_score and score >= self.fuzzy_threshold:
+                    best_score = score
+                    desired = stored_a
+                    confidence = score
+
+        if desired is None or not desired.strip():
+            return None
+
+        if question.input_type in ("radio", "select"):
+            matched = _match_option(desired, question.options)
+            if matched is None:
+                return None
+            return ResolutionResult(answer=matched, source=source, confidence=confidence)
+        if question.input_type == "checkbox":
+            parts = [p.strip() for p in desired.split(",") if p.strip()]
+            matched_parts = [_match_option(p, question.options) for p in parts]
+            if not matched_parts or any(m is None for m in matched_parts):
+                return None
+            return ResolutionResult(answer=", ".join(m for m in matched_parts if m), source=source, confidence=confidence)
+        if question.input_type == "number":
+            nums = _numbers(desired)
+            if not nums:
+                return None
+            val = nums[0]
+            return ResolutionResult(answer=str(int(val)) if val.is_integer() else str(val), source=source, confidence=confidence)
+        return ResolutionResult(answer=desired.strip(), source=source, confidence=confidence)
+
     def solve(self, question: QuestionItem) -> ResolutionResult:
-        """Resolve a question: file upload -> Gemini AI -> optional legacy rules -> Safe Skip."""
+        """Resolve a question: file upload -> saved answers -> Gemini AI -> optional legacy rules -> Safe Skip."""
         # Only treat as resume file upload when the DOM input is actually a file input
         if question.input_type == "file":
             return ResolutionResult(answer=str(config.RESUME_PATH), source="resume", confidence=100.0)
+
+        saved_res = self.resolve_saved_answer(question)
+        if saved_res is not None:
+            logger.info("Reused saved answer for '%s' -> '%s'", question.prompt, saved_res.answer)
+            return saved_res
 
         missing = missing_personal_fact(question.prompt)
         if missing and not _LEGACY_QA_RULES:
@@ -436,35 +506,101 @@ class QuestionnaireSolver:
         return ResolutionResult(answer=None, source="unknown", confidence=0.0)
 
 
+def _saved_answers_path() -> Path:
+    return getattr(config, "SAVED_ANSWERS_FILE", config.DATA_DIR / "saved_answers.json")
+
+
+def load_saved_answers(path: Path | None = None) -> dict[str, str]:
+    """Load normalized question -> answer pairs saved by the user."""
+    target = path or _saved_answers_path()
+    if not target.exists():
+        return {}
+    try:
+        raw = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    cleaned: dict[str, str] = {}
+    for q, a in raw.items():
+        nq = normalize_text(str(q or ""))
+        ans = str(a or "").strip()
+        if nq and ans:
+            cleaned[nq] = ans
+    return cleaned
+
+
+def save_user_answer(question: str, answer: str, path: Path | None = None) -> dict[str, str]:
+    """Persist a user-provided answer for a screening question so future runs reuse it."""
+    prompt = re.sub(r"^(?:\[\d+%\s*Match\]\s*)?Unknown question:\s*", "", str(question or "").strip(), flags=re.IGNORECASE)
+    norm_q = normalize_text(prompt)
+    clean_a = str(answer or "").strip()
+    if not norm_q:
+        raise ValueError("Question text cannot be empty.")
+    if not clean_a:
+        raise ValueError("Enter an answer to save.")
+    target = path or _saved_answers_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    current = load_saved_answers(target)
+    current[norm_q] = clean_a
+    tmp = target.with_suffix(".tmp")
+    tmp.write_text(json.dumps(current, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(target)
+    return current
+
+
+_LINKEDIN_URL_RE = re.compile(r"(?:https?://)?(?:www\.)?linkedin\.com/in/[A-Za-z0-9_%\-]+/?", re.IGNORECASE)
+_GITHUB_URL_RE = re.compile(r"(?:https?://)?(?:www\.)?github\.com/[A-Za-z0-9_\-]+/?", re.IGNORECASE)
+
+
+def _extract_profile_links_from_text(text: str) -> dict[str, str]:
+    links: dict[str, str] = {}
+    li = _LINKEDIN_URL_RE.search(text or "")
+    if li:
+        url = li.group(0).rstrip("/")
+        links["linkedin_url"] = url if url.lower().startswith("http") else f"https://{url}"
+    gh = _GITHUB_URL_RE.search(text or "")
+    if gh:
+        url = gh.group(0).rstrip("/")
+        links["github_url"] = url if url.lower().startswith("http") else f"https://{url}"
+    return links
+
+
 def extract_profile_and_keywords_from_resume(
     resume_path: Path,
     gemini_api_key: str,
     model: str = "gemini-3.8-flash",
 ) -> dict:
-    """Use Gemini AI to extract job search keywords and candidate profile fields from a resume."""
-    if not gemini_api_key.strip():
-        raise ValueError("Please enter your Gemini API Key first.")
+    """Use Gemini AI (or a configured backup AI provider) to extract job search keywords and candidate profile fields from a resume."""
+    key = gemini_api_key.strip()
+    if not key and not fallback_configured():
+        raise ValueError("Please enter your Gemini API Key (or configure a backup AI provider) first.")
     if not resume_path or not resume_path.exists():
         raise ValueError(f"Resume file not found: {resume_path}")
 
-    from google.genai import types
-
-    client = create_genai_client(gemini_api_key.strip())
+    client = create_genai_client(key) if key else None
     instruction = (
         "Analyze the attached/provided resume and return ONLY a valid JSON object (no markdown fences, no commentary) "
         "with these exact keys:\n"
-        "- search_queries: array of 4 to 6 best job title keywords to search on Naukri (e.g. [\"Python Developer\", \"Backend Engineer\"])\n"
+        "- search_queries: array of 4 to 6 best job title keywords to search on job portals (e.g. [\"Python Developer\", \"Backend Engineer\"])\n"
         "- experience_years: integer total years of professional experience (e.g. 3)\n"
         "- full_name: candidate's full name as string\n"
+        "- current_company: most recent employer name as string (or empty string if not found)\n"
+        "- current_title: most recent job title as string (or empty string if not found)\n"
         "- total_experience: string like \"3 Years\"\n"
         "- current_location: city name as string (or empty string if not found)\n"
+        "- work_authorization: work authorization / citizenship if explicitly stated (else empty string)\n"
+        "- linkedin_url: LinkedIn profile URL if present (else empty string)\n"
+        "- github_url: GitHub or portfolio URL if present (else empty string)\n"
         "- skills: comma-separated string of top 10-15 technical skills\n"
     )
 
     resume_text = extract_resume_text(resume_path, max_chars=8000)
     if resume_text:
         contents: Any = f"{instruction}\nResume:\n{resume_text}"
-    elif resume_path.suffix.lower() == ".pdf":
+    elif resume_path.suffix.lower() == ".pdf" and client is not None:
+        from google.genai import types
+
         # Fallback for scanned/Canva/image PDFs: send PDF bytes directly to Gemini
         pdf_bytes = resume_path.read_bytes()
         contents = [
@@ -473,7 +609,7 @@ def extract_profile_and_keywords_from_resume(
         ]
     else:
         raise ValueError(
-            f"Could not extract text from '{resume_path.name}'. Please select a PDF, DOCX, or TXT resume."
+            f"Could not extract text from '{resume_path.name}'. Please select a text-based PDF, DOCX, or TXT resume."
         )
 
     raw = GATE.send(client, contents, model, in_run=False)
@@ -482,4 +618,8 @@ def extract_profile_and_keywords_from_resume(
     data = json.loads(raw)
     if not isinstance(data, dict):
         raise ValueError("Gemini did not return a JSON object.")
+    # Supplement LinkedIn/GitHub URLs directly from resume text if Gemini omitted them.
+    for key, val in _extract_profile_links_from_text(resume_text).items():
+        if not str(data.get(key) or "").strip():
+            data[key] = val
     return data

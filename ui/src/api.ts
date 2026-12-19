@@ -3,6 +3,8 @@ export type PageId = "dashboard" | "discover" | "applications" | "automation" | 
 
 export interface Job {
   id: string;
+  platform: string;
+  platformLabel: string;
   title: string;
   company: string;
   status: string;
@@ -15,6 +17,7 @@ export interface Job {
   interviewAt: string | null;
   hasLink: boolean;
   manual: boolean;
+  dismissed?: boolean;
   prep: Prep | null;
 }
 export interface Prep {
@@ -33,6 +36,7 @@ export interface Run {
   status: "completed" | "stopped" | "failed";
   scanned: number;
   counts: Record<string, number>;
+  portals?: string[];
 }
 export interface Activity {
   id: number;
@@ -40,18 +44,46 @@ export interface Activity {
   kind: "info" | "success" | "skip" | "error";
   text: string;
 }
+export interface PortalCatalogItem {
+  id: string;
+  name: string;
+  discoveryMode: "search" | "feed" | "hybrid";
+  loginMode: "playwright" | "plain_browser";
+  supportsRefresh: boolean;
+  defaultCap: number;
+  defaultDelay: [number, number];
+  implemented: boolean;
+}
+export interface PortalSettingOverride {
+  daily_cap?: number;
+  min_delay_seconds?: number;
+  max_delay_seconds?: number;
+  enable_profile_refresh?: boolean;
+}
+export interface SessionInfo {
+  logged_in?: boolean;
+  checked_at?: string;
+}
+export interface RefreshInfo {
+  ok?: boolean;
+  at?: string;
+  last_success?: string | null;
+}
 export interface Status {
   state: "idle" | "running" | "stopping" | "login" | "checking";
   dryRun: boolean;
   message: string;
   activity: Activity[];
   quota: { used: number; cap: number };
+  portalQuotas?: Record<string, { used: number; cap: number }>;
   setup: {
-    session: { logged_in?: boolean; checked_at?: string };
+    session: SessionInfo;
+    sessions?: Record<string, SessionInfo>;
     browser: string | null;
     gemini: boolean;
     /** The last real profile refresh. Empty until one has run. */
-    refresh: { ok?: boolean; at?: string; last_success?: string | null };
+    refresh: RefreshInfo;
+    refreshes?: Record<string, RefreshInfo>;
     resume: string | null;
   };
   update: { version: string; notes: string[] } | null;
@@ -88,10 +120,24 @@ export interface Data {
     pipeline: Record<Stage, number>;
     outcomes: LabelCount[];
     keywords: LabelCount[];
+    portals?: LabelCount[];
   };
   notices: { page: PageId; text: string }[];
 }
+export interface AiFallbackProviderOption {
+  id: string;
+  label: string;
+  base_url: string;
+  default_model: string;
+  needs_key: boolean;
+}
 export interface Settings {
+  enabled_portals: string[];
+  portal_settings: Record<string, PortalSettingOverride>;
+  portal_catalog: PortalCatalogItem[];
+  cross_portal_dedupe_days: number;
+  excluded_companies: string[];
+  excluded_title_words: string[];
   search_queries: string[];
   target_locations: string[];
   experience_years: number;
@@ -101,6 +147,7 @@ export interface Settings {
   daily_cap: number;
   resume_match_filter_enabled: boolean;
   resume_match_threshold: number;
+  resume_match_local_only: boolean;
   dry_run: boolean;
   headless: boolean;
   enable_profile_refresh: boolean;
@@ -110,12 +157,16 @@ export interface Settings {
   schedule_live: boolean;
   resume_path: string;
   gemini_model: string;
+  ai_fallback_provider: string;
+  ai_fallback_model: string;
+  ai_fallback_base_url: string;
+  ai_fallback_providers: AiFallbackProviderOption[];
   smtp_host: string;
   smtp_port: number;
   smtp_user: string;
   notify_email_to: string;
   candidate_profile: Record<string, string>;
-  secrets_saved: { gemini_api_key: boolean; smtp_password: boolean };
+  secrets_saved: { gemini_api_key: boolean; ai_fallback_api_key: boolean; smtp_password: boolean };
   model_options: string[];
 }
 
@@ -158,11 +209,13 @@ export const api = {
   checkForUpdates: () => call<string>("check_for_updates"),
   openUpdate: () => call<null>("open_update"),
   log: () => call<string[]>("get_log"),
-  startRun: (dryRun: boolean) => call<null>("start_run", dryRun),
+  startRun: (dryRun: boolean, portals?: string[]) => call<null>("start_run", dryRun, portals ?? null),
   stopRun: () => call<null>("stop_run"),
-  openLogin: () => call<null>("open_login"),
-  checkLogin: () => call<null>("check_login"),
+  openLogin: (portalId = "naukri") => call<null>("open_login", portalId),
+  checkLogin: (portalId = "naukri") => call<null>("check_login", portalId),
   setStage: (id: string, stage: Stage, interviewAt: string | null = null) => call<null>("set_stage", id, stage, interviewAt),
+  dismissJob: (id: string) => call<null>("dismiss_job", id),
+  saveQuestionAnswer: (question: string, answer: string, jobId = "") => call<null>("save_question_answer", question, answer, jobId),
   addApplication: (job: Record<string, string>) => call<string>("add_application", job),
   prepareInterview: (id: string) => call<null>("prepare_interview", id),
   removeApplication: (id: string) => call<null>("remove_application", id),

@@ -1,0 +1,343 @@
+"""Base contracts, normalized models, and deduplication helpers for job portals."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Callable, Literal, Protocol
+from urllib.parse import urlsplit
+
+import config
+
+if TYPE_CHECKING:
+    from playwright.sync_api import Page
+
+    from core.questionnaire import QuestionnaireSolver
+
+DEFAULT_PORTAL_ID = "naukri"
+
+_LEGAL_SUFFIXES = re.compile(
+    r"\b(?:pvt|private|ltd|limited|inc|incorporated|llc|llp|corp|corporation|co|company|india)\b\.?",
+    re.IGNORECASE,
+)
+_TITLE_PARENS = re.compile(r"\([^)]*\)")
+_TITLE_EXP_TAIL = re.compile(r"\b\d+\s*[-–to]+\s*\d+\s*(?:yrs?|years?)\b", re.IGNORECASE)
+_NON_ALNUM = re.compile(r"[^a-z0-9]+")
+
+
+def host_matches(url: str, allowed_hosts: tuple[str, ...]) -> bool:
+    """Return True when the URL's host matches any allowed domain or its subdomains."""
+    host = (urlsplit(url or "").hostname or "").lower()
+    if not host:
+        return False
+    return any(host == domain or host.endswith(f".{domain}") for domain in allowed_hosts)
+
+
+def make_job_id(platform: str, external_job_id: str) -> str:
+    """Build a collision-free job key while keeping legacy Naukri numeric IDs compatible."""
+    raw = str(external_job_id or "").strip()
+    portal = (platform or DEFAULT_PORTAL_ID).strip().lower()
+    if not raw:
+        return ""
+    if portal == DEFAULT_PORTAL_ID:
+        return raw.removeprefix(f"{DEFAULT_PORTAL_ID}:")
+    prefix = f"{portal}:"
+    return raw if raw.startswith(prefix) else f"{prefix}{raw}"
+
+
+def make_dedupe_key(company: str, title: str) -> str:
+    """Return a canonical 'company::title' key for cross-portal duplicate detection."""
+    comp = _LEGAL_SUFFIXES.sub(" ", (company or "").lower())
+    comp_norm = _NON_ALNUM.sub(" ", comp).strip()
+    role = _TITLE_PARENS.sub(" ", (title or "").lower())
+    role = _TITLE_EXP_TAIL.sub(" ", role)
+    # Strip trailing city/mode tags after a dash or pipe, e.g. 'React Dev - Hyderabad'
+    role = re.split(r"\s+[-–|]\s+", role, maxsplit=1)[0]
+    role_norm = _NON_ALNUM.sub(" ", role).strip()
+    if not comp_norm or not role_norm or comp_norm == "unknown":
+        return ""
+    return f"{comp_norm}::{role_norm}"
+
+
+EXTERNAL_APPLY_PHRASES = (
+    "apply on company site",
+    "company site",
+    "apply on employer site",
+)
+
+
+def is_external_apply_label(button_text: str) -> bool:
+    """Return True if a button label indicates an external company-site application."""
+    normalized = re.sub(r"\s+", " ", (button_text or "").strip().lower())
+    return any(phrase in normalized for phrase in EXTERNAL_APPLY_PHRASES)
+
+
+def parse_posted_age_hours(text: str) -> float | None:
+    """Return the oldest a job can be, in hours, given a portal's posted label (None if unreadable).
+
+    Whole-day labels round down on job sites, so '1 Day Ago' can mean anything up to 48 hours.
+    Labels for the current day carry no exact hour and count as fresh.
+    """
+    low = (text or "").strip().lower()
+    if re.search(r"just now|today|few (sec|min|hour|hr)", low):
+        return 0.0
+    if "yesterday" in low:
+        return 48.0
+    m = re.search(r"(\d+)\s*\+?\s*(min|hr|hour|day|week|month)", low)
+    if not m:
+        return None
+    value, unit = float(m.group(1)), m.group(2)
+    if unit == "min":
+        return value / 60.0
+    if unit in ("hr", "hour"):
+        return value
+    return (value + 1) * {"day": 24.0, "week": 168.0, "month": 720.0}[unit]
+
+
+_GENERIC_QUERY_TOKENS = frozenset(
+    {
+        "a",
+        "an",
+        "and",
+        "architect",
+        "associate",
+        "consultant",
+        "dev",
+        "developer",
+        "engineer",
+        "engineering",
+        "executive",
+        "experience",
+        "for",
+        "fresher",
+        "full",
+        "hybrid",
+        "ii",
+        "iii",
+        "in",
+        "india",
+        "intern",
+        "iv",
+        "job",
+        "jobs",
+        "jr",
+        "junior",
+        "lead",
+        "manager",
+        "of",
+        "onsite",
+        "opening",
+        "openings",
+        "part",
+        "principal",
+        "remote",
+        "role",
+        "senior",
+        "software",
+        "specialist",
+        "sr",
+        "staff",
+        "the",
+        "time",
+        "work",
+    }
+)
+
+_CITY_ALIASES: dict[str, tuple[str, ...]] = {
+    "bengaluru": ("bengaluru", "bangalore", "blr"),
+    "bangalore": ("bengaluru", "bangalore", "blr"),
+    "mumbai": ("mumbai", "bombay", "navi mumbai", "thane"),
+    "gurugram": ("gurugram", "gurgaon", "ncr"),
+    "gurgaon": ("gurugram", "gurgaon", "ncr"),
+    "delhi": ("delhi", "new delhi", "ncr", "noida", "gurugram", "gurgaon"),
+    "ncr": ("ncr", "delhi", "new delhi", "noida", "gurugram", "gurgaon"),
+    "noida": ("noida", "greater noida", "ncr"),
+    "hyderabad": ("hyderabad", "secunderabad", "hyd"),
+    "chennai": ("chennai", "madras"),
+    "kolkata": ("kolkata", "calcutta"),
+    "pune": ("pune",),
+    "remote": ("remote", "work from home", "wfh", "anywhere"),
+    "work from home": ("remote", "work from home", "wfh", "anywhere"),
+    "wfh": ("remote", "work from home", "wfh", "anywhere"),
+}
+
+
+def _tokenize_query(text: str) -> list[str]:
+    return re.findall(r"[a-z0-9+#]+", (text or "").lower())
+
+
+def matches_location_filter(job_location: str, target_locations: tuple[str, ...]) -> bool:
+    """Return True when a curated feed card's location matches the configured cities."""
+    targets = [loc.strip().lower() for loc in target_locations if loc.strip()]
+    if not targets:
+        return True
+    loc_text = re.sub(r"\s+", " ", (job_location or "").strip().lower())
+    if not loc_text or "pan india" in loc_text or "anywhere" in loc_text:
+        return True
+    for target in targets:
+        aliases = _CITY_ALIASES.get(target, (target,))
+        if any(alias in loc_text for alias in aliases):
+            return True
+    return False
+
+
+def matches_query_filter(
+    title: str,
+    skills: tuple[str, ...],
+    summary: str,
+    queries: tuple[str, ...],
+    *,
+    default_label: str = "Curated feed",
+) -> str | None:
+    """Return the first configured keyword matching a curated feed card, or None if unrelated."""
+    active_queries = [q.strip() for q in queries if q.strip()]
+    if not active_queries:
+        return default_label
+
+    combined = " ".join([title or "", " ".join(skills), summary or ""]).lower()
+    combined_norm = re.sub(r"\s+", " ", combined).strip()
+    card_tokens = set(_tokenize_query(combined_norm))
+
+    for query in active_queries:
+        q_norm = re.sub(r"\s+", " ", query.lower()).strip()
+        if q_norm and q_norm in combined_norm:
+            return query
+
+        if "full stack" in q_norm or "fullstack" in q_norm:
+            if "fullstack" in card_tokens or "full-stack" in combined_norm or (
+                "full" in card_tokens and "stack" in card_tokens
+            ):
+                return query
+
+        all_tokens = _tokenize_query(q_norm)
+        distinctive = [tok for tok in all_tokens if tok not in _GENERIC_QUERY_TOKENS and len(tok) >= 2]
+        if distinctive:
+            if any(tok in card_tokens for tok in distinctive):
+                return query
+        elif all_tokens and all(tok in card_tokens for tok in all_tokens):
+            return query
+
+    return None
+
+
+@dataclass(frozen=True)
+class PortalCapabilities:
+    """Static metadata describing what a job portal supports and how it authenticates."""
+
+    id: str
+    display_name: str
+    login_url: str
+    allowed_hosts: tuple[str, ...]
+    discovery_mode: Literal["search", "feed", "hybrid"] = "search"
+    login_mode: Literal["playwright", "plain_browser"] = "playwright"
+    supports_profile_refresh: bool = False
+    default_daily_cap: int = 25
+    default_delay_range: tuple[float, float] = (15.0, 30.0)
+    implemented: bool = True
+
+
+@dataclass(frozen=True)
+class SearchConfig:
+    """Snapshot of search parameters passed into portal job collection."""
+
+    queries: tuple[str, ...]
+    locations: tuple[str, ...]
+    experience_years: int
+    freshness_value: int
+    freshness_unit: Literal["hours", "days"]
+    freshness_days: int
+    max_pages_per_query: int
+
+    @classmethod
+    def from_config(cls) -> "SearchConfig":
+        unit: Literal["hours", "days"] = "hours" if config.FRESHNESS_UNIT == "hours" else "days"
+        return cls(
+            queries=tuple(config.SEARCH_QUERIES),
+            locations=tuple(config.TARGET_LOCATIONS),
+            experience_years=int(config.EXPERIENCE_YEARS),
+            freshness_value=int(config.FRESHNESS_VALUE),
+            freshness_unit=unit,
+            freshness_days=int(config.FRESHNESS_DAYS),
+            max_pages_per_query=int(config.MAX_PAGES_PER_QUERY),
+        )
+
+
+@dataclass(frozen=True)
+class PortalConfig:
+    """Per-portal execution limits and pacing for one run."""
+
+    daily_cap: int
+    min_delay_seconds: float
+    max_delay_seconds: float
+    enable_profile_refresh: bool
+
+
+@dataclass(frozen=True)
+class JobListing:
+    """Metadata for a scraped job listing from any portal."""
+
+    job_id: str
+    title: str
+    company: str
+    location: str
+    experience: str
+    url: str
+    query: str
+    skills: tuple[str, ...] = ()
+    summary: str = ""
+    platform: str = DEFAULT_PORTAL_ID
+    external_job_id: str = ""
+
+    def __post_init__(self) -> None:
+        portal = (self.platform or DEFAULT_PORTAL_ID).strip().lower()
+        object.__setattr__(self, "platform", portal)
+        prefix = f"{portal}:"
+        raw = self.external_job_id.strip() if self.external_job_id else self.job_id.removeprefix(prefix)
+        object.__setattr__(self, "external_job_id", raw)
+        if portal != DEFAULT_PORTAL_ID and self.job_id and not self.job_id.startswith(prefix):
+            object.__setattr__(self, "job_id", f"{prefix}{raw}")
+
+
+@dataclass(frozen=True)
+class ApplyOutcome:
+    """Result of checking or attempting to apply to a single job."""
+
+    status: str  # "applied", "dry_run", "skipped_external", "skipped_low_match", "skipped_unknown_question",
+    # "skipped_cross_portal_duplicate", "already_applied_on_site", "unconfirmed", "blocked", "failed",
+    # "ai_limit", "ready" (from check_job)
+    reason: str = ""
+    match_score: int | None = None
+    description: str = ""  # key skills and job description, kept for interview preparation
+
+
+class JobPortal(Protocol):
+    """Contract implemented by each job portal adapter (Naukri, Foundit, Instahyre, Cutshort, Indeed)."""
+
+    capabilities: PortalCapabilities
+
+    def is_portal_url(self, url: str) -> bool: ...
+    def is_login_url(self, url: str) -> bool: ...
+    def is_access_denied(self, page: Page, status: int | None = None) -> bool: ...
+    def verify_session(self, page: Page) -> bool: ...
+    def refresh_profile(self, page: Page, *, dry_run: bool = False) -> bool: ...
+
+    def collect_jobs(
+        self,
+        page: Page,
+        search_cfg: SearchConfig,
+        *,
+        should_stop: Callable[[], bool] = lambda: False,
+    ) -> list[JobListing]: ...
+
+    def check_job(self, page: Page, job: JobListing) -> ApplyOutcome: ...
+
+    def apply_to_job(
+        self,
+        page: Page,
+        job: JobListing,
+        solver: QuestionnaireSolver,
+        *,
+        dry_run: bool = False,
+        match_score: int | None = None,
+        on_submit: Callable[[], None] = lambda: None,
+    ) -> ApplyOutcome: ...

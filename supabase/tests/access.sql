@@ -20,6 +20,7 @@ alter default privileges in schema public grant all on sequences to anon, authen
 grant all on storage.objects to authenticated;
 
 \ir ../migrations/0001_accounts_and_history.sql
+\ir ../migrations/0002_multi_portal.sql
 
 insert into auth.users values ('00000000-0000-0000-0000-00000000000a'), ('00000000-0000-0000-0000-00000000000b');
 
@@ -30,7 +31,7 @@ begin
   execute statement;
   get diagnostics n = row_count;
   return n;
-exception when insufficient_privilege then return -1;
+exception when insufficient_privilege or check_violation or unique_violation then return -1;
 end $$;
 
 set local role authenticated;
@@ -57,8 +58,13 @@ begin
     assert pg_temp.reached(format('update public.%I set updated_at = now() where user_id = %L', t, other)) = 0, t || ' lets others change rows';
     assert pg_temp.reached(format('update public.%I set user_id = %L', t, other)) = -1, t || ' lets a row be given away';
   end loop;
-  assert pg_temp.reached(format('insert into public.applications (user_id, title, company, status) values (%L, ''Dev'', ''Acme'', ''applied'')', me)) = 1, 'users may add applications';
+  assert pg_temp.reached(format('insert into public.applications (user_id, platform, external_job_id, title, company, status) values (%L, ''naukri'', ''101'', ''Dev'', ''Acme'', ''applied'')', me)) = 1, 'users may add Naukri applications';
+  assert pg_temp.reached(format('insert into public.applications (user_id, platform, external_job_id, title, company, status) values (%L, ''foundit'', ''101'', ''Dev'', ''Acme'', ''skipped_cross_portal_duplicate'')', me)) = 1, 'same external_job_id on another portal is allowed';
+  assert pg_temp.reached(format('insert into public.applications (user_id, platform, external_job_id, title, company, status) values (%L, ''naukri'', ''101'', ''Dev'', ''Acme'', ''applied'')', me)) = -1, 'duplicate (user, platform, external_job_id) must fail';
+  assert pg_temp.reached(format('insert into public.applications (user_id, platform, external_job_id, title, company, status) values (%L, ''unknown'', ''102'', ''Dev'', ''Acme'', ''applied'')', me)) = -1, 'unknown portal must be rejected';
   assert pg_temp.reached(format('insert into public.applications (user_id, title, company, status) values (%L, ''Dev'', ''Acme'', ''applied'')', other)) = -1, 'users may write for others';
+  assert pg_temp.reached('update public.search_settings set enabled_portals = array[''naukri'', ''foundit'']') = 1, 'users may enable valid portals';
+  assert pg_temp.reached('update public.search_settings set enabled_portals = array[''unknown'']') = -1, 'invalid enabled_portals must be rejected';
   assert pg_temp.reached(format('insert into storage.objects (bucket_id, name) values (''resumes'', ''%s/cv.pdf'')', me)) = 1, 'users may keep a resume';
   assert pg_temp.reached(format('insert into storage.objects (bucket_id, name) values (''resumes'', ''%s/cv.pdf'')', other)) = -1, 'users may write to other folders';
 end $$;

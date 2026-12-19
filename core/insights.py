@@ -7,7 +7,8 @@ from datetime import date, datetime, timedelta
 from typing import Any, Iterable
 
 from core.job_export import match_percent, status_label
-from core.tracker import STAGES, applied_on, effective_stage
+from core.portals.registry import portal_display_name
+from core.tracker import STAGES, applied_on, effective_stage, record_platform
 
 RANGES = (7, 30, 90)
 PERIOD_DAYS = 30
@@ -16,8 +17,11 @@ PERIOD_DAYS = 30
 def job_view(record: dict[str, Any]) -> dict[str, Any]:
     """Return the fields the interface shows for one job."""
     status = str(record.get("status") or "")
+    platform = record_platform(record)
     return {
         "id": str(record.get("job_id") or ""),
+        "platform": platform,
+        "platformLabel": portal_display_name(platform),
         "title": str(record.get("title") or "Untitled role"),
         "company": str(record.get("company") or "Unknown company"),
         "status": status,
@@ -30,6 +34,7 @@ def job_view(record: dict[str, Any]) -> dict[str, Any]:
         "interviewAt": record.get("interview_at") if effective_stage(record) == "interview" else None,
         "hasLink": str(record.get("url") or "").startswith(("https://", "http://")),
         "manual": bool(record.get("manual")),
+        "dismissed": bool(record.get("dismissed")),
         "prep": record.get("prep") if isinstance(record.get("prep"), dict) else None,
     }
 
@@ -54,6 +59,7 @@ def build_insights(records: list[dict[str, Any]], today: date | None = None) -> 
     }
     recent = [r for r in records if r.get("status") != "manual" and (today - datetime.fromisoformat(r["timestamp"]).date()).days < PERIOD_DAYS]
     stages = Counter(effective_stage(r) for r in records)
+    applied_by_portal = Counter(record_platform(r) for r in records if applied_on(r))
     return {
         "kpis": {
             name: {
@@ -73,5 +79,8 @@ def build_insights(records: list[dict[str, Any]], today: date | None = None) -> 
         "outcomes": [{"label": status_label(s), "count": n} for s, n in Counter(r["status"] for r in recent).most_common()],
         "keywords": [
             {"label": q, "count": n} for q, n in Counter(r["query"] for r in recent if r.get("query") and r["status"] == "applied").most_common(8)
+        ],
+        "portals": [
+            {"label": portal_display_name(portal), "count": count} for portal, count in applied_by_portal.most_common()
         ],
     }

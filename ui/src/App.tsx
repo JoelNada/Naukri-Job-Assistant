@@ -157,8 +157,8 @@ function TopBar() {
     <header className="@container shrink-0 border-b border-line bg-surface">
       <div className="flex h-[4.25rem] items-center gap-2 px-3 sm:gap-4 sm:px-6">
       <div className="hidden shrink-0 @xl:block">
-        <p className="text-lg leading-tight font-semibold">Naukri Job Assistant</p>
-        <p className="text-sm leading-tight text-soft">Searches Naukri and applies for you</p>
+        <p className="text-lg leading-tight font-semibold">Job Assistant</p>
+        <p className="text-sm leading-tight text-soft">Searches your job portals and applies for you</p>
       </div>
       <form
         role="search"

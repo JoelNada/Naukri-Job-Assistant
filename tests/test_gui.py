@@ -256,7 +256,10 @@ class TestSettings(AppTestCase):
         self.call("save_settings", {"daily_cap": 9})
         everything = json.dumps([getattr(self.api, name)() for name in ("get_settings", "get_status", "get_data", "get_log")])
         self.assertNotIn("FAKE", everything)
-        self.assertEqual(self.call("get_settings")["secrets_saved"], {"gemini_api_key": True, "smtp_password": True})
+        self.assertEqual(
+            self.call("get_settings")["secrets_saved"],
+            {"gemini_api_key": True, "ai_fallback_api_key": False, "smtp_password": True},
+        )
         self.assertEqual(config.GEMINI_API_KEY, "FAKE-KEY", "saving other settings keeps the key")
 
     def test_autofill_keeps_details_the_resume_does_not_mention(self) -> None:

@@ -2,7 +2,7 @@ import {
   Bookmark, Calendar, CalendarCheck, ChevronRight, CircleCheck, CircleX, FileText, Globe, Hourglass, Layers, List, Play, Plus, Radio,
   Send, Sparkles, Square, TrendingUp, Trophy, UserRound, Zap, type LucideIcon,
 } from "lucide-react";
-import { Fragment, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { api, type Activity, type Kpi, type Settings, type Stage, type Status } from "./api";
 import { ActivityChart, ClassicCard as Card, CompanyMark, Dialog, Empty, Field, JobTable, RangePicker, STAGES, Switch, Tag } from "./components";
 import { clock, dayAndTime, duration, greeting, plural, shortDate, todayLabel } from "./format";
@@ -23,6 +23,8 @@ export function Dashboard() {
           <Calendar aria-hidden className="size-4 text-brand" />{todayLabel()}
         </p>
       </div>
+
+      <GettingStarted />
 
       <div className="mb-4 grid gap-4 @lg:grid-cols-2 @4xl:grid-cols-4">
         <KpiCard icon={Send} label="Applications" kpi={data.insights.kpis.applications} percent tone="bg-brand-tint text-brand" />
@@ -50,8 +52,65 @@ export function Dashboard() {
         </div>
       </div>
 
-      <div className="mt-4"><SearchLimits /></div>
+      <div id="search-limits" className="mt-4"><SearchLimits /></div>
     </>
+  );
+}
+
+function GettingStarted() {
+  const { data, status, settings, go, act } = useStore();
+  const enabled = settings.enabled_portals?.length ? settings.enabled_portals : ["naukri"];
+  const sessions = status.setup.sessions ?? {};
+  const firstLoggedOut = enabled.find((pid) => !(sessions[pid]?.logged_in ?? (pid === "naukri" ? status.setup.session.logged_in : false)));
+  const hasResumeAndProfile = Boolean(status.setup.resume && (settings.candidate_profile.full_name || settings.candidate_profile.skills));
+  const hasKeywords = settings.search_queries.length > 0;
+  const allLoggedIn = !firstLoggedOut;
+  const hasRun = data.runs.length > 0;
+  if (hasResumeAndProfile && hasKeywords && allLoggedIn && hasRun) return null;
+
+  const busy = status.state !== "idle";
+  const steps = [
+    {
+      label: "Upload resume & profile",
+      done: hasResumeAndProfile,
+      onClick: () => go("settings"),
+    },
+    {
+      label: "Pick portals & keywords",
+      done: hasKeywords,
+      onClick: () => document.getElementById("search-limits")?.scrollIntoView({ behavior: "smooth" }),
+    },
+    {
+      label: firstLoggedOut ? `Log in to ${firstLoggedOut}` : "Log in to portals",
+      done: allLoggedIn,
+      onClick: () => { if (!busy && firstLoggedOut) void act(() => api.openLogin(firstLoggedOut)); },
+    },
+    {
+      label: "Run first dry run",
+      done: hasRun,
+      onClick: () => { if (!busy) void act(() => api.startRun(true)); },
+    },
+  ];
+  const doneCount = steps.filter((s) => s.done).length;
+  return (
+    <div className="card mb-4 flex flex-wrap items-center gap-2.5 px-4 py-3">
+      <span className="mr-1 font-medium">Getting started ({doneCount}/{steps.length})</span>
+      {steps.map((step, idx) => (
+        <button
+          key={step.label}
+          type="button"
+          onClick={step.onClick}
+          className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-sm font-medium transition-colors ${
+            step.done
+              ? "border-brand/30 bg-brand-tint text-brand-deep"
+              : "border-line bg-paper text-ink hover:border-brand"
+          }`}
+        >
+          <span>{step.done ? "✓" : `${idx + 1}.`}</span>
+          <span>{step.label}</span>
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -119,13 +178,13 @@ function Pipeline() {
   );
 }
 
-function SetupRow({ icon: Icon, name, detail, ready, action }: { icon: LucideIcon; name: string; detail: string; ready: boolean; action?: ReactNode }) {
+function SetupRow({ icon: Icon, name, detail, detailTone, ready, action }: { icon: LucideIcon; name: string; detail: string; detailTone?: string; ready: boolean; action?: ReactNode }) {
   return (
     <li className="flex items-center gap-3 border-b border-line py-2 last:border-0 last:pb-0">
       <Icon aria-hidden className="size-5 shrink-0 text-soft" strokeWidth={1.75} />
       <div className="min-w-0 flex-1">
         <p className="leading-tight font-medium">{name}</p>
-        <p className="truncate text-sm text-soft" title={detail}>{detail}</p>
+        <p className={`truncate text-sm ${detailTone || "text-soft"}`} title={detail}>{detail}</p>
       </div>
       {ready ? <Tag tone="bg-brand-tint text-brand-deep">Ready</Tag> : action}
     </li>
@@ -133,23 +192,73 @@ function SetupRow({ icon: Icon, name, detail, ready, action }: { icon: LucideIco
 }
 
 function SetupStatus() {
-  const { status, go, act } = useStore();
-  const { session, browser, gemini, resume } = status.setup;
+  const { status, settings, go, act, saveSearch } = useStore();
+  const [confirmPortal, setConfirmPortal] = useState<{ id: string; name: string } | null>(null);
+  const { session, sessions, browser, gemini, resume } = status.setup;
   const busy = status.state !== "idle";
   const small = "btn h-7 px-2.5 text-sm";
-  const login =
+  const enabled = settings.enabled_portals?.length ? settings.enabled_portals : ["naukri"];
+  const catalogById = new Map((settings.portal_catalog ?? []).map((p) => [p.id, p]));
+  const sessionText = (info: { logged_in?: boolean; checked_at?: string }) =>
     status.state === "login" ? "Log in, then close that window"
     : status.state === "checking" ? "Checking your login"
-    : session.checked_at ? `${session.logged_in ? "Logged in" : "Logged out"}, checked ${dayAndTime(session.checked_at).replace("Today", "today")}`
+    : info.checked_at ? (info.logged_in ? `Logged in, checked ${dayAndTime(info.checked_at).replace("Today", "today")}` : "Session expired — Log in again")
     : "Log in once to begin";
+  const runOne = async (pid: string, dryRun: boolean) => {
+    if (saveSearch.current && !(await saveSearch.current())) return;
+    await act(() => api.startRun(dryRun, [pid]));
+  };
   return (
-    <Card icon={CircleCheck} title="Automation status" note="Check the readiness of required components">
+    <Card icon={CircleCheck} title="Automation status" note="Check readiness or run a single website">
       <ul className="-mt-1">
-        <SetupRow icon={UserRound} name="Naukri session" detail={login} ready={!!session.logged_in && !busy} action={busy ? <Tag tone="bg-mute-tint text-soft">In use</Tag> : <button className={small} onClick={() => void act(api.openLogin)}>Log in</button>} />
+        {enabled.map((pid) => {
+          const info = sessions?.[pid] ?? (pid === "naukri" ? session : {});
+          const name = catalogById.get(pid)?.name ?? pid;
+          const expired = Boolean(info.checked_at && !info.logged_in && status.state === "idle");
+          const isReady = !!info.logged_in && !busy;
+          return (
+            <SetupRow
+              key={pid}
+              icon={UserRound}
+              name={`${name} session`}
+              detail={sessionText(info)}
+              detailTone={expired ? "font-medium text-brick" : undefined}
+              ready={false}
+              action={
+                busy ? <Tag tone="bg-mute-tint text-soft">In use</Tag>
+                : isReady ? (
+                  <div className="flex items-center gap-1.5">
+                    <Tag tone="bg-brand-tint text-brand-deep">Ready</Tag>
+                    <button
+                      type="button"
+                      title={settings.dry_run ? `Dry run on ${name} only` : `Live apply on ${name} only`}
+                      className={small}
+                      onClick={() => (settings.dry_run ? void runOne(pid, true) : setConfirmPortal({ id: pid, name }))}
+                    >
+                      Run
+                    </button>
+                  </div>
+                )
+                : <button className={small} onClick={() => void act(() => api.openLogin(pid))}>{expired ? "Log in again" : "Log in"}</button>
+              }
+            />
+          );
+        })}
         <SetupRow icon={Globe} name="Browser" detail={browser ?? "Install Google Chrome or Edge"} ready={!!browser} action={<Tag tone="bg-brick-tint text-brick">Missing</Tag>} />
         <SetupRow icon={Sparkles} name="Gemini AI" detail={gemini ? "API key saved" : "Needed to answer questions"} ready={gemini} action={<button className={small} onClick={() => go("settings")}>Add key</button>} />
         <SetupRow icon={FileText} name="Resume" detail={resume ?? "No file chosen"} ready={!!resume} action={<button className={small} onClick={() => go("settings")}>Choose</button>} />
       </ul>
+      {confirmPortal && (
+        <Dialog title={`Submit real applications on ${confirmPortal.name}?`} onClose={() => setConfirmPortal(null)}>
+          {(close) => <>
+            <p>This run will only run on <strong>{confirmPortal.name}</strong> and send real applications up to its daily limit. They cannot be taken back from here.</p>
+            <div className="mt-5 flex justify-end gap-2.5">
+              <button className="btn" onClick={close}>Cancel</button>
+              <button className="btn btn-primary" onClick={() => { const id = confirmPortal.id; close(); void runOne(id, false); }}>Start on {confirmPortal.name}</button>
+            </div>
+          </>}
+        </Dialog>
+      )}
     </Card>
   );
 }
@@ -297,13 +406,61 @@ export function AutomationControl() {
   const idle = status.state === "idle";
   const { used, cap } = status.quota;
   const left = Math.max(0, cap - used);
+  const enabled = settings.enabled_portals?.length ? settings.enabled_portals : ["naukri"];
+  const catalog = (settings.portal_catalog ?? []).filter((p) => p.implemented);
+  const catalogById = new Map(catalog.map((p) => [p.id, p]));
+  const sessions = status.setup.sessions ?? {};
+  const isLoggedIn = (pid: string) => Boolean(sessions[pid]?.logged_in ?? (pid === "naukri" ? status.setup.session.logged_in : false));
+  const loggedInEnabled = enabled.filter(isLoggedIn);
+  const hasLoggedOutSelected = enabled.some((pid) => !isLoggedIn(pid)) && loggedInEnabled.length > 0;
 
-  const change = (changes: Partial<Settings>) => void act(async () => setSettings(await api.saveSettings(changes)));
+  const buildCaps = () => {
+    const caps: Record<string, string> = {};
+    for (const pid of enabled) {
+      const override = settings.portal_settings?.[pid]?.daily_cap;
+      const fallback = pid === "naukri" ? settings.daily_cap : (catalogById.get(pid)?.defaultCap ?? settings.daily_cap);
+      caps[pid] = String(override ?? fallback);
+    }
+    return caps;
+  };
+  const capsKey = JSON.stringify(buildCaps());
+  const [portalCaps, setPortalCaps] = useState<Record<string, string>>(() => JSON.parse(capsKey));
+  useEffect(() => setPortalCaps(JSON.parse(capsKey)), [capsKey]);
+
+  const change = (changes: Partial<Settings>, done?: string) => void act(async () => setSettings(await api.saveSettings(changes)), done);
+  const togglePortal = (pid: string) => {
+    const active = enabled.includes(pid);
+    if (active && enabled.length <= 1) return;
+    const next = active ? enabled.filter((id) => id !== pid) : [...enabled, pid];
+    change({ enabled_portals: next });
+  };
+  const savePortalCap = (pid: string) => {
+    const raw = (portalCaps[pid] ?? "").trim();
+    const current = JSON.parse(capsKey)[pid];
+    if (!raw || raw === current) {
+      setPortalCaps(JSON.parse(capsKey));
+      return;
+    }
+    const changes: Record<string, unknown> = { portal_settings: { [pid]: { daily_cap: raw } } };
+    if (pid === "naukri") changes.daily_cap = raw;
+    void act(
+      async () => {
+        try {
+          setSettings(await api.saveSettings(changes));
+        } catch (err) {
+          setPortalCaps(JSON.parse(capsKey));
+          throw err;
+        }
+      },
+      `${catalogById.get(pid)?.name ?? pid} daily limit saved`,
+    );
+  };
   const start = async (dryRun: boolean) => {
     // Edits on the Search & limits form count, even if Save was not pressed.
     if (saveSearch.current && !(await saveSearch.current())) return;
-    await act(() => api.startRun(dryRun));
+    await act(() => api.startRun(dryRun, enabled));
   };
+  const selectedNames = enabled.map((pid) => catalogById.get(pid)?.name ?? pid).join(", ");
   const outline = "press inline-flex h-9 items-center justify-center gap-2 rounded-md border border-white/35 font-medium hover:border-white disabled:opacity-45 disabled:hover:border-white/35";
 
   return (
@@ -325,6 +482,48 @@ export function AutomationControl() {
       </div>
       {status.message && <p role="alert" className="mb-3 rounded-md bg-white px-3 py-2 text-brick">{status.message}</p>}
 
+      {catalog.length > 1 && (
+        <div className="mb-3 border-b border-white/20 pb-3">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <span className="text-sm font-medium">Run for websites</span>
+            {hasLoggedOutSelected && (
+              <button
+                type="button"
+                disabled={!idle}
+                onClick={() => change({ enabled_portals: loggedInEnabled }, "Switched to logged-in websites only")}
+                className="text-xs font-medium text-marigold underline underline-offset-2 hover:text-white disabled:opacity-50"
+              >
+                Logged in only
+              </button>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {catalog.map((portal) => {
+              const active = enabled.includes(portal.id);
+              const logged = isLoggedIn(portal.id);
+              return (
+                <button
+                  key={portal.id}
+                  type="button"
+                  disabled={!idle}
+                  aria-pressed={active}
+                  title={logged ? `${portal.name}: logged in` : `${portal.name}: not logged in yet`}
+                  onClick={() => togglePortal(portal.id)}
+                  className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs font-medium transition-colors disabled:opacity-50 ${
+                    active
+                      ? "border-marigold bg-marigold text-ink"
+                      : "border-white/25 bg-white/8 text-white/80 hover:border-white/60 hover:text-white"
+                  }`}
+                >
+                  <span aria-hidden className={`size-1.5 rounded-full ${logged ? (active ? "bg-brand-deep" : "bg-marigold") : "bg-current opacity-35"}`} />
+                  <span>{portal.name}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       <div className="mb-3 flex items-center justify-between gap-3 border-b border-white/20 pb-3">
         <label htmlFor="mode" className="font-medium">Mode</label>
         <select id="mode" disabled={!idle} value={settings.dry_run ? "dry" : "live"} onChange={(e) => change({ dry_run: e.target.value === "dry" })} className="h-9 rounded-md border border-white/35 bg-brand-deep px-2.5 font-medium disabled:opacity-60">
@@ -335,7 +534,7 @@ export function AutomationControl() {
       <div className="space-y-3">
         <Switch inverse label="Dry run" hint="Checks jobs without applying" disabled={!idle} checked={settings.dry_run} onChange={(dry_run) => change({ dry_run })} />
         <Switch inverse label="Headless browser" hint="Runs without showing a window" disabled={!idle} checked={settings.headless} onChange={(headless) => change({ headless })} />
-        <Switch inverse label="Refresh Naukri profile" hint={refreshHint(status.setup.refresh)} disabled={!idle} checked={settings.enable_profile_refresh} onChange={(enable_profile_refresh) => change({ enable_profile_refresh })} />
+        <Switch inverse label="Refresh profile" hint={refreshHint(status.setup.refresh)} disabled={!idle} checked={settings.enable_profile_refresh} onChange={(enable_profile_refresh) => change({ enable_profile_refresh })} />
       </div>
 
       <div className="mt-3 border-t border-white/20 pt-3">
@@ -343,12 +542,36 @@ export function AutomationControl() {
         <div role="progressbar" aria-label="Daily quota used" aria-valuemin={0} aria-valuemax={cap} aria-valuenow={Math.min(used, cap)} className="h-2 rounded-sm bg-white/20">
           <div className="h-2 rounded-sm bg-marigold transition-[width] duration-500 ease-natural" style={{ width: `${Math.min(100, (used / cap) * 100)}%` }} />
         </div>
+        <div className="mt-2.5 space-y-1.5">
+          {enabled.map((pid) => {
+            const label = catalogById.get(pid)?.name ?? pid;
+            const pUsed = status.portalQuotas?.[pid]?.used ?? (enabled.length === 1 ? used : 0);
+            return (
+              <div key={pid} className="flex items-center justify-between gap-2 text-xs text-white/90">
+                <span className="truncate font-medium">{label} limit</span>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-white/70">{pUsed} /</span>
+                  <input
+                    aria-label={`${label} daily apply limit`}
+                    inputMode="numeric"
+                    disabled={!idle}
+                    value={portalCaps[pid] ?? ""}
+                    onChange={(e) => setPortalCaps({ ...portalCaps, [pid]: e.target.value })}
+                    onBlur={() => savePortalCap(pid)}
+                    onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
+                    className="h-6 w-12 rounded border border-white/30 bg-white/10 px-1.5 text-center font-medium text-white focus:border-marigold focus:outline-none disabled:opacity-50"
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </div>
       </div>
 
       {confirming && (
         <Dialog title="Submit real applications?" onClose={() => setConfirming(false)}>
           {(close) => <>
-          <p>This run can send up to {plural(left, "application")} on Naukri today. They cannot be taken back from here.</p>
+          <p>This run can send up to {plural(left, "application")} on <strong>{selectedNames}</strong> today. They cannot be taken back from here.</p>
           <div className="mt-5 flex justify-end gap-2.5">
             <button className="btn" onClick={close}>Cancel</button>
             <button className="btn btn-primary" onClick={() => { close(); void start(false); }}>Start applying</button>

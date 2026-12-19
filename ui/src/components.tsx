@@ -239,6 +239,7 @@ export function JobMenu({ job }: { job: Job }) {
 
 export function JobTable({ jobs, dateLabel = "Applied on" }: { jobs: Job[]; dateLabel?: string }) {
   const heads = ["Job title", "Company", "Match", "Status", dateLabel];
+  const showPortal = new Set(jobs.map((j) => j.platform)).size > 1;
   return (
     <div className="relative overflow-x-auto">
       <table className="w-full min-w-[640px] text-left">
@@ -255,7 +256,11 @@ export function JobTable({ jobs, dateLabel = "Applied on" }: { jobs: Job[]; date
               <tr key={job.id} className="border-b border-line last:border-0">
                 <td className="max-w-72 truncate px-3 py-2 font-medium" title={job.title}>{job.title}</td>
                 <td className="max-w-56 px-3 py-2" title={job.company}>
-                  <span className="flex items-center gap-2.5"><CompanyMark name={job.company} /><span className="truncate">{job.company}</span></span>
+                  <span className="flex items-center gap-2.5">
+                    <CompanyMark name={job.company} />
+                    <span className="truncate">{job.company}</span>
+                    {showPortal && job.platformLabel && <Tag tone="bg-paper text-soft">{job.platformLabel}</Tag>}
+                  </span>
                 </td>
                 <td className="px-3 py-2">{job.match ? <Tag tone="bg-brand-tint text-brand-deep">{job.match}</Tag> : <span className="text-soft">Not scored</span>}</td>
                 <td className="px-3 py-2" title={job.reason}><StageTag job={job} /></td>

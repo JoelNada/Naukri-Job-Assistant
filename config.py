@@ -88,6 +88,36 @@ GEMINI_MODEL_OPTIONS: list[str] = [
     "gemini-4-hydrogen",
 ]
 GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip()
+# Optional backup / alternative OpenAI-compatible AI provider (Groq, OpenRouter, OpenAI, local Ollama)
+AI_FALLBACK_PROVIDERS: dict[str, dict[str, str]] = {
+    "none": {"label": "None (Gemini only)", "base_url": "", "default_model": ""},
+    "groq": {
+        "label": "Groq",
+        "base_url": "https://api.groq.com/openai/v1",
+        "default_model": "llama-3.3-70b-versatile",
+    },
+    "openrouter": {
+        "label": "OpenRouter",
+        "base_url": "https://openrouter.ai/api/v1",
+        "default_model": "meta-llama/llama-3.3-70b-instruct:free",
+    },
+    "openai": {
+        "label": "OpenAI",
+        "base_url": "https://api.openai.com/v1",
+        "default_model": "gpt-4o-mini",
+    },
+    "ollama": {
+        "label": "Ollama (local, free, no key)",
+        "base_url": "http://localhost:11434/v1",
+        "default_model": "llama3.2",
+    },
+    "custom": {"label": "Custom OpenAI-compatible", "base_url": "", "default_model": ""},
+}
+AI_FALLBACK_PROVIDER: str = os.getenv("AI_FALLBACK_PROVIDER", "none").strip().lower()
+AI_FALLBACK_API_KEY: str = os.getenv("AI_FALLBACK_API_KEY", "").strip()
+AI_FALLBACK_MODEL: str = os.getenv("AI_FALLBACK_MODEL", "").strip()
+AI_FALLBACK_BASE_URL: str = os.getenv("AI_FALLBACK_BASE_URL", "").strip()
+RESUME_MATCH_LOCAL_ONLY: bool = False
 
 # Optional Email notification settings
 SMTP_HOST: str = os.getenv("SMTP_HOST", "smtp.gmail.com").strip()
@@ -101,12 +131,22 @@ TELEGRAM_BOT_TOKEN: str = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
 TELEGRAM_CHAT_ID: str = os.getenv("TELEGRAM_CHAT_ID", "").strip()
 
 
+# Multi-portal configuration (defaults to Naukri only for seamless upgrades)
+ENABLED_PORTALS: list[str] = ["naukri"]
+PORTAL_SETTINGS: dict[str, dict[str, Any]] = {}
+CROSS_PORTAL_DEDUPE_DAYS: int = 30
+EXCLUDED_COMPANIES: list[str] = []
+EXCLUDED_TITLE_WORDS: list[str] = []
+SAVED_ANSWERS_FILE: Path = DATA_DIR / "saved_answers.json"
+
 # True when user_config.json existed but could not be read, so the GUI can tell the user.
 SETTINGS_LOAD_FAILED: bool = False
 
 # Candidate profile used as context for Gemini AI questionnaire answering
 CANDIDATE_PROFILE: dict[str, str] = {
     "full_name": "",
+    "current_company": "",
+    "current_title": "",
     "total_experience": "",
     "current_ctc": "",
     "expected_ctc": "",
@@ -114,9 +154,40 @@ CANDIDATE_PROFILE: dict[str, str] = {
     "current_location": "",
     "preferred_locations": "",
     "willing_to_relocate": "",
+    "work_authorization": "",
+    "linkedin_url": "",
+    "github_url": "",
     "skills": "",
     "additional_notes": "",
 }
+
+
+def get_portal_limits(
+    portal_id: str,
+    *,
+    default_cap: int | None = None,
+    default_delay: tuple[float, float] | None = None,
+    supports_refresh: bool = True,
+    default_refresh: bool | None = None,
+) -> dict[str, Any]:
+    """Return effective daily cap, delay range, and refresh flag for one portal."""
+    pid = (portal_id or "naukri").strip().lower()
+    override = PORTAL_SETTINGS.get(pid) or {}
+    cap_default = DAILY_CAP if pid == "naukri" else (default_cap if default_cap is not None else DAILY_CAP)
+    delay_default = (MIN_DELAY_SECONDS, MAX_DELAY_SECONDS) if pid == "naukri" else (default_delay or (MIN_DELAY_SECONDS, MAX_DELAY_SECONDS))
+    cap = int(override["daily_cap"]) if "daily_cap" in override else int(cap_default)
+    min_d = float(override["min_delay_seconds"]) if "min_delay_seconds" in override else float(delay_default[0])
+    max_d = float(override["max_delay_seconds"]) if "max_delay_seconds" in override else float(delay_default[1])
+    if MIN_DELAY_SECONDS == 0.0 and MAX_DELAY_SECONDS == 0.0 and "min_delay_seconds" not in override:
+        min_d = max_d = 0.0
+    refresh_base = ENABLE_PROFILE_REFRESH if default_refresh is None else default_refresh
+    refresh = bool(override.get("enable_profile_refresh", refresh_base)) if supports_refresh else False
+    return {
+        "daily_cap": max(1, cap),
+        "min_delay_seconds": max(0.0, min_d),
+        "max_delay_seconds": max(min_d, max_d),
+        "enable_profile_refresh": refresh,
+    }
 
 
 def ensure_runtime_dirs() -> None:
@@ -133,6 +204,11 @@ def ensure_runtime_dirs() -> None:
 def get_default_user_config() -> dict[str, Any]:
     """Return a clean default user configuration dictionary (no personal data)."""
     return {
+        "enabled_portals": list(ENABLED_PORTALS),
+        "portal_settings": {k: dict(v) for k, v in PORTAL_SETTINGS.items()},
+        "cross_portal_dedupe_days": int(CROSS_PORTAL_DEDUPE_DAYS),
+        "excluded_companies": list(EXCLUDED_COMPANIES),
+        "excluded_title_words": list(EXCLUDED_TITLE_WORDS),
         "search_queries": list(SEARCH_QUERIES),
         "target_locations": list(TARGET_LOCATIONS),
         "experience_years": int(EXPERIENCE_YEARS),
@@ -152,9 +228,14 @@ def get_default_user_config() -> dict[str, Any]:
         "local_browser_path": LOCAL_BROWSER_PATH,
         "resume_path": str(RESUME_PATH) if RESUME_PATH.exists() else "",
         "resume_match_filter_enabled": bool(RESUME_MATCH_FILTER_ENABLED),
+        "resume_match_local_only": bool(RESUME_MATCH_LOCAL_ONLY),
         "resume_match_threshold": int(RESUME_MATCH_THRESHOLD),
         "gemini_api_key": GEMINI_API_KEY,
         "gemini_model": GEMINI_MODEL or "gemini-3.8-flash",
+        "ai_fallback_provider": AI_FALLBACK_PROVIDER or "none",
+        "ai_fallback_api_key": AI_FALLBACK_API_KEY,
+        "ai_fallback_model": AI_FALLBACK_MODEL,
+        "ai_fallback_base_url": AI_FALLBACK_BASE_URL,
         "smtp_host": SMTP_HOST or "smtp.gmail.com",
         "smtp_port": int(SMTP_PORT or 587),
         "smtp_user": SMTP_USER,
@@ -166,14 +247,45 @@ def get_default_user_config() -> dict[str, Any]:
 
 def apply_user_config(cfg: dict[str, Any]) -> None:
     """Apply a user config dictionary to module-level config globals."""
+    global ENABLED_PORTALS, PORTAL_SETTINGS, CROSS_PORTAL_DEDUPE_DAYS
+    global EXCLUDED_COMPANIES, EXCLUDED_TITLE_WORDS
     global SEARCH_QUERIES, TARGET_LOCATIONS, EXPERIENCE_YEARS, FRESHNESS_DAYS
     global FRESHNESS_UNIT, FRESHNESS_VALUE
     global MAX_PAGES_PER_QUERY, DAILY_CAP, MIN_DELAY_SECONDS, MAX_DELAY_SECONDS
     global DRY_RUN, HEADLESS, ENABLE_PROFILE_REFRESH, LOCAL_BROWSER_PATH
     global RESUME_PATH, GEMINI_API_KEY, GEMINI_MODEL, CANDIDATE_PROFILE
-    global RESUME_MATCH_FILTER_ENABLED, RESUME_MATCH_THRESHOLD
+    global AI_FALLBACK_PROVIDER, AI_FALLBACK_API_KEY, AI_FALLBACK_MODEL, AI_FALLBACK_BASE_URL
+    global RESUME_MATCH_FILTER_ENABLED, RESUME_MATCH_LOCAL_ONLY, RESUME_MATCH_THRESHOLD
     global SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, NOTIFY_EMAIL_TO
 
+    if "enabled_portals" in cfg and isinstance(cfg["enabled_portals"], list):
+        portals = list(dict.fromkeys(str(p).strip().lower() for p in cfg["enabled_portals"] if str(p).strip()))
+        if portals:
+            ENABLED_PORTALS = portals
+    if "portal_settings" in cfg and isinstance(cfg["portal_settings"], dict):
+        cleaned: dict[str, dict[str, Any]] = {}
+        for pid, raw in cfg["portal_settings"].items():
+            if not isinstance(raw, dict):
+                continue
+            entry: dict[str, Any] = {}
+            if "daily_cap" in raw:
+                entry["daily_cap"] = max(1, int(raw["daily_cap"]))
+            if "min_delay_seconds" in raw:
+                entry["min_delay_seconds"] = max(1.0, float(raw["min_delay_seconds"]))
+            if "max_delay_seconds" in raw:
+                low = float(entry.get("min_delay_seconds", MIN_DELAY_SECONDS))
+                entry["max_delay_seconds"] = max(low, float(raw["max_delay_seconds"]))
+            if "enable_profile_refresh" in raw:
+                entry["enable_profile_refresh"] = bool(raw["enable_profile_refresh"])
+            if entry:
+                cleaned[str(pid).strip().lower()] = entry
+        PORTAL_SETTINGS = cleaned
+    if "cross_portal_dedupe_days" in cfg:
+        CROSS_PORTAL_DEDUPE_DAYS = max(0, min(365, int(cfg["cross_portal_dedupe_days"])))
+    if "excluded_companies" in cfg and isinstance(cfg["excluded_companies"], list):
+        EXCLUDED_COMPANIES = [str(c).strip() for c in cfg["excluded_companies"] if str(c).strip()]
+    if "excluded_title_words" in cfg and isinstance(cfg["excluded_title_words"], list):
+        EXCLUDED_TITLE_WORDS = [str(w).strip() for w in cfg["excluded_title_words"] if str(w).strip()]
     if "search_queries" in cfg and isinstance(cfg["search_queries"], list):
         SEARCH_QUERIES = [str(q).strip() for q in cfg["search_queries"] if str(q).strip()]
     if "target_locations" in cfg and isinstance(cfg["target_locations"], list):
@@ -212,6 +324,8 @@ def apply_user_config(cfg: dict[str, Any]) -> None:
         RESUME_PATH = Path(str(cfg["resume_path"]).strip())
     if "resume_match_filter_enabled" in cfg:
         RESUME_MATCH_FILTER_ENABLED = bool(cfg["resume_match_filter_enabled"])
+    if "resume_match_local_only" in cfg:
+        RESUME_MATCH_LOCAL_ONLY = bool(cfg["resume_match_local_only"])
     if "resume_match_threshold" in cfg:
         RESUME_MATCH_THRESHOLD = max(0, min(100, int(cfg["resume_match_threshold"])))
     if "gemini_api_key" in cfg:
@@ -222,6 +336,15 @@ def apply_user_config(cfg: dict[str, Any]) -> None:
         if chosen_model == "gemini-2.5-flash":
             chosen_model = "gemini-3.8-flash"
         GEMINI_MODEL = chosen_model
+    if "ai_fallback_provider" in cfg:
+        prov = str(cfg["ai_fallback_provider"] or "none").strip().lower()
+        AI_FALLBACK_PROVIDER = prov if prov in AI_FALLBACK_PROVIDERS else "none"
+    if "ai_fallback_api_key" in cfg:
+        AI_FALLBACK_API_KEY = str(cfg["ai_fallback_api_key"] or "").strip()
+    if "ai_fallback_model" in cfg:
+        AI_FALLBACK_MODEL = str(cfg["ai_fallback_model"] or "").strip()
+    if "ai_fallback_base_url" in cfg:
+        AI_FALLBACK_BASE_URL = str(cfg["ai_fallback_base_url"] or "").strip()
     if "smtp_host" in cfg and str(cfg["smtp_host"] or "").strip():
         SMTP_HOST = str(cfg["smtp_host"]).strip()
     if "smtp_port" in cfg:
@@ -314,7 +437,11 @@ def save_user_config(cfg: dict[str, Any]) -> bool:
     Returns False if a secret could not be stored; it then works until the app closes.
     """
     ensure_runtime_dirs()
-    current = {"gemini_api_key": GEMINI_API_KEY, "smtp_password": SMTP_PASSWORD}
+    current = {
+        "gemini_api_key": GEMINI_API_KEY,
+        "ai_fallback_api_key": AI_FALLBACK_API_KEY,
+        "smtp_password": SMTP_PASSWORD,
+    }
     apply_user_config(cfg)
     stored_ok = True
     for name in SECRET_KEYS:

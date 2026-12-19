@@ -1,13 +1,15 @@
 import { Sparkles } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, ApiError, type Settings } from "./api";
-import { Card, Field } from "./components";
+import { Card, Field, Switch } from "./components";
 import { useHighlight } from "./motion";
 import { PageHead } from "./pages";
 import { useStore } from "./store";
 
 const PROFILE: [string, string, string?][] = [
   ["full_name", "Full name"],
+  ["current_company", "Current company"],
+  ["current_title", "Current job title"],
   ["total_experience", "Total experience", "3 years"],
   ["current_ctc", "Current CTC", "8 LPA"],
   ["expected_ctc", "Expected CTC", "12 LPA"],
@@ -15,6 +17,9 @@ const PROFILE: [string, string, string?][] = [
   ["current_location", "Current city"],
   ["preferred_locations", "Preferred cities"],
   ["willing_to_relocate", "Willing to relocate", "Yes"],
+  ["work_authorization", "Work authorization", "Authorized to work in India"],
+  ["linkedin_url", "LinkedIn URL", "https://linkedin.com/in/..."],
+  ["github_url", "GitHub or portfolio URL", "https://github.com/..."],
 ];
 
 export function SettingsPage() {
@@ -88,11 +93,11 @@ function useSettingsForm(pick: (s: Settings) => Record<string, string>, toChange
     value: form[key] ?? "",
     onChange: (event: { target: { value: string } }) => setForm({ ...form, [key]: event.target.value }),
   });
-  return { bind, errors, save, dirty: JSON.stringify(form) !== savedKey };
+  return { form, setForm, bind, errors, save, dirty: JSON.stringify(form) !== savedKey };
 }
 
 interface SecretProps {
-  name: "gemini_api_key" | "smtp_password";
+  name: "gemini_api_key" | "ai_fallback_api_key" | "smtp_password";
   label: string;
   hint?: string;
   bind: object;
@@ -107,7 +112,7 @@ function SecretField({ name, label, hint, bind }: SecretProps) {
       </Field>
       {saved && (
         <button type="button" className="link mt-1 text-sm" onClick={() => void act(async () => setSettings(await api.saveSettings({ [name]: "" })), "Removed")}>
-          Remove saved {name === "gemini_api_key" ? "key" : "password"}
+          Remove saved {name === "smtp_password" ? "password" : "key"}
         </button>
       )}
     </div>
@@ -117,9 +122,39 @@ function SecretField({ name, label, hint, bind }: SecretProps) {
 function ProfileSettings() {
   const { settings, setSettings, status, act } = useStore();
   const [filling, setFilling] = useState(false);
-  const { bind, save, dirty } = useSettingsForm(
-    (s) => ({ ...s.candidate_profile, gemini_model: s.gemini_model, gemini_api_key: "" }),
-    ({ gemini_model, gemini_api_key, ...candidate_profile }) => ({ candidate_profile, gemini_model, ...(gemini_api_key && { gemini_api_key }) }),
+  const { form, setForm, bind, errors, save, dirty } = useSettingsForm(
+    (s) => ({
+      ...s.candidate_profile,
+      gemini_model: s.gemini_model,
+      gemini_api_key: "",
+      resume_match_local_only: s.resume_match_local_only ? "true" : "false",
+      ai_fallback_provider: s.ai_fallback_provider || "none",
+      ai_fallback_model: s.ai_fallback_model || "",
+      ai_fallback_base_url: s.ai_fallback_base_url || "",
+      ai_fallback_api_key: "",
+      cross_portal_dedupe_days: String(s.cross_portal_dedupe_days ?? 30),
+    }),
+    ({
+      gemini_model,
+      gemini_api_key,
+      resume_match_local_only,
+      ai_fallback_provider,
+      ai_fallback_model,
+      ai_fallback_base_url,
+      ai_fallback_api_key,
+      cross_portal_dedupe_days,
+      ...candidate_profile
+    }) => ({
+      candidate_profile,
+      gemini_model,
+      resume_match_local_only: resume_match_local_only === "true",
+      ai_fallback_provider,
+      ai_fallback_model,
+      ai_fallback_base_url,
+      cross_portal_dedupe_days,
+      ...(gemini_api_key && { gemini_api_key }),
+      ...(ai_fallback_api_key && { ai_fallback_api_key }),
+    }),
   );
   const autofill = async () => {
     if (dirty && !(await save())) return;
@@ -133,12 +168,73 @@ function ProfileSettings() {
       if (next) setSettings(next);
     });
   const models = [...new Set([settings.gemini_model, ...settings.model_options])];
+  const providers = settings.ai_fallback_providers ?? [];
+  const selectedProvider = providers.find((item) => item.id === form.ai_fallback_provider);
+  const onProviderChange = (nextId: string) => {
+    const preset = providers.find((item) => item.id === nextId);
+    setForm({
+      ...form,
+      ai_fallback_provider: nextId,
+      ai_fallback_model: preset?.default_model ?? "",
+      ai_fallback_base_url: preset?.base_url ?? "",
+    });
+  };
   return (
     <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); void save(); }}>
       <Card title="Gemini AI" note="Answers screening questions and scores how well a job matches">
-        <div className="grid gap-4 sm:grid-cols-[1.6fr_1fr]">
-          <SecretField name="gemini_api_key" label="API key" hint="Create a key in Google AI Studio and paste it here." bind={bind("gemini_api_key")} />
-          <Field label="Model">{(p) => <select {...p} {...bind("gemini_model")} className="field">{models.map((m) => <option key={m}>{m}</option>)}</select>}</Field>
+        <div className="space-y-4">
+          <div className="grid gap-4 sm:grid-cols-[1.6fr_1fr]">
+            <SecretField name="gemini_api_key" label="API key" hint="Create a key in Google AI Studio and paste it here." bind={bind("gemini_api_key")} />
+            <Field label="Model">{(p) => <select {...p} {...bind("gemini_model")} className="field">{models.map((m) => <option key={m}>{m}</option>)}</select>}</Field>
+          </div>
+          <div className="border-t border-line pt-4">
+            <Switch
+              label="Score job matches locally (save API calls)"
+              hint="Uses resume keywords with zero AI calls, reserving Gemini for screening questions and interview prep."
+              checked={form.resume_match_local_only === "true"}
+              onChange={(on) => setForm({ ...form, resume_match_local_only: on ? "true" : "false" })}
+            />
+          </div>
+          <div className="space-y-3 border-t border-line pt-4">
+            <div>
+              <p className="font-medium">Backup AI provider (optional)</p>
+              <p className="text-sm text-soft">Automatically used if Gemini hits its daily limit, or when no Gemini key is set.</p>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Provider" error={errors.ai_fallback_provider}>
+                {(p) => (
+                  <select
+                    {...p}
+                    value={form.ai_fallback_provider || "none"}
+                    onChange={(event) => onProviderChange(event.target.value)}
+                    className="field"
+                  >
+                    {providers.map((item) => (
+                      <option key={item.id} value={item.id}>{item.label}</option>
+                    ))}
+                  </select>
+                )}
+              </Field>
+              {form.ai_fallback_provider && form.ai_fallback_provider !== "none" && (
+                <Field label="Backup model" hint={selectedProvider?.default_model ? `Default: ${selectedProvider.default_model}` : undefined}>
+                  {(p) => <input {...p} {...bind("ai_fallback_model")} placeholder={selectedProvider?.default_model || "Model name"} className="field" />}
+                </Field>
+              )}
+              {form.ai_fallback_provider && form.ai_fallback_provider !== "none" && selectedProvider?.needs_key !== false && (
+                <SecretField
+                  name="ai_fallback_api_key"
+                  label="Backup API key"
+                  hint={`Key for ${selectedProvider?.label ?? "your backup provider"}.`}
+                  bind={bind("ai_fallback_api_key")}
+                />
+              )}
+              {(form.ai_fallback_provider === "custom" || form.ai_fallback_provider === "ollama") && (
+                <Field label="API base URL" hint="OpenAI-compatible /v1 endpoint">
+                  {(p) => <input {...p} {...bind("ai_fallback_base_url")} placeholder={selectedProvider?.base_url || "https://.../v1"} className="field" />}
+                </Field>
+              )}
+            </div>
+          </div>
         </div>
       </Card>
       <Card title="Resume" note="PDF, Word or text file">
@@ -155,6 +251,9 @@ function ProfileSettings() {
           {PROFILE.map(([key, label, example]) => (
             <Field key={key} label={label}>{(p) => <input {...p} {...bind(key)} placeholder={example && `For example, ${example}`} className="field" />}</Field>
           ))}
+          <Field label="Skip duplicates across portals (days)" hint="0 turns off cross-portal duplicate skipping" error={errors.cross_portal_dedupe_days}>
+            {(p) => <input {...p} inputMode="numeric" {...bind("cross_portal_dedupe_days")} className="field" />}
+          </Field>
           <Field label="Key skills" hint="Separate with commas" className="sm:col-span-2">{(p) => <textarea {...p} {...bind("skills")} rows={2} className="field" />}</Field>
           <Field label="Anything else the AI should know" className="sm:col-span-2">{(p) => <textarea {...p} {...bind("additional_notes")} rows={2} className="field" />}</Field>
         </div>
