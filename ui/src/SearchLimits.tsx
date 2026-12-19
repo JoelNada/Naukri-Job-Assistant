@@ -88,12 +88,12 @@ export function SearchLimits() {
   const number = { inputMode: "numeric", className: "field" } as const;
   const catalog = settings.portal_catalog ?? [];
   const catalogById = new Map(catalog.map((p) => [p.id, p]));
+  const selectedPortal = form.enabled_portals[0] || "naukri";
   const togglePortal = (id: string) => {
-    const active = form.enabled_portals.includes(id);
-    if (active && form.enabled_portals.length <= 1) return;
+    if (selectedPortal === id) return;
     setForm({
       ...form,
-      enabled_portals: active ? form.enabled_portals.filter((p) => p !== id) : [...form.enabled_portals, id],
+      enabled_portals: [id],
     });
   };
 
@@ -101,15 +101,16 @@ export function SearchLimits() {
     <Card icon={SlidersHorizontal} title="Search & limits" note="Which jobs the automation looks for, and how many it applies to" tour="search">
       <form className="grid gap-x-5 gap-y-4 lg:grid-cols-[1fr_1.6fr]" onSubmit={(event) => { event.preventDefault(); void save(); }}>
         {catalog.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2 border-b border-line pb-3 lg:col-span-2">
-            <span className="mr-1 font-medium">Job portals</span>
+          <div role="radiogroup" aria-label="Job portal" className="flex flex-wrap items-center gap-2 border-b border-line pb-3 lg:col-span-2">
+            <span className="mr-1 font-medium">Job portal</span>
             {catalog.map((portal) => {
-              const checked = form.enabled_portals.includes(portal.id);
+              const checked = selectedPortal === portal.id;
               return (
                 <button
                   key={portal.id}
                   type="button"
-                  aria-pressed={checked}
+                  role="radio"
+                  aria-checked={checked}
                   disabled={!portal.implemented}
                   title={portal.implemented ? `${portal.name} (${portal.discoveryMode}, default ${portal.defaultCap}/day)` : `${portal.name} support coming next`}
                   onClick={() => togglePortal(portal.id)}

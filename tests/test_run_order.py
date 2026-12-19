@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -150,7 +151,7 @@ class TestProfileRefreshIsReported(unittest.TestCase):
 
 
 class TestLogin(unittest.TestCase):
-    def test_the_window_closes_itself_once_the_user_is_logged_in(self) -> None:
+    def test_login_is_recorded_while_keeping_window_open(self) -> None:
         def respond(route) -> None:
             wait = "<script>setTimeout(() => location = '/mnjuser/homepage', 700)</script>"
             route.fulfill(content_type="text/html", body=wait if "nlogin" in route.request.url else "<title>Home</title>")
@@ -159,12 +160,14 @@ class TestLogin(unittest.TestCase):
         automation = runner.AutomationRunner(JobTracker())
         with fake_naukri.connected(handler=respond):
             automation.open_login()
-            automation._thread.join(20)
-            finished = not automation._thread.is_alive()
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline and not JobTracker().get_session().get("logged_in"):
+                time.sleep(0.1)
+            still_open = automation._thread.is_alive()
             automation.stop()
             automation._thread.join(20)
-        self.assertTrue(finished, "sign-in was never noticed")
-        self.assertTrue(JobTracker().get_session()["logged_in"])
+        self.assertTrue(JobTracker().get_session().get("logged_in"), "sign-in was never noticed")
+        self.assertTrue(still_open, "login browser should stay open until stopped or automation starts")
 
 
 if __name__ == "__main__":

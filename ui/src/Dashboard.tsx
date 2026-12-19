@@ -409,15 +409,15 @@ export function AutomationControl() {
   const { status, settings, setSettings, act, saveSearch } = useStore();
   const [confirming, setConfirming] = useState(false);
   const idle = status.state === "idle";
+  const canStart = status.state === "idle" || status.state === "login";
   const { used, cap } = status.quota;
   const left = Math.max(0, cap - used);
-  const enabled = settings.enabled_portals?.length ? settings.enabled_portals : ["naukri"];
+  const selectedPortal = settings.enabled_portals?.[0] || "naukri";
+  const enabled = [selectedPortal];
   const catalog = (settings.portal_catalog ?? []).filter((p) => p.implemented);
   const catalogById = new Map(catalog.map((p) => [p.id, p]));
   const sessions = status.setup.sessions ?? {};
   const isLoggedIn = (pid: string) => Boolean(sessions[pid]?.logged_in ?? (pid === "naukri" ? status.setup.session.logged_in : false));
-  const loggedInEnabled = enabled.filter(isLoggedIn);
-  const hasLoggedOutSelected = enabled.some((pid) => !isLoggedIn(pid)) && loggedInEnabled.length > 0;
 
   const buildCaps = () => {
     const caps: Record<string, string> = {};
@@ -434,10 +434,8 @@ export function AutomationControl() {
 
   const change = (changes: Partial<Settings>, done?: string) => void act(async () => setSettings(await api.saveSettings(changes)), done);
   const togglePortal = (pid: string) => {
-    const active = enabled.includes(pid);
-    if (active && enabled.length <= 1) return;
-    const next = active ? enabled.filter((id) => id !== pid) : [...enabled, pid];
-    change({ enabled_portals: next });
+    if (selectedPortal === pid) return;
+    change({ enabled_portals: [pid] });
   };
   const savePortalCap = (pid: string) => {
     const raw = (portalCaps[pid] ?? "").trim();
@@ -478,11 +476,11 @@ export function AutomationControl() {
         </span>
       </header>
 
-      <button disabled={!idle} onClick={() => (settings.dry_run ? void start(true) : setConfirming(true))} className="press mb-2.5 flex h-11 w-full items-center justify-center gap-2 rounded-md bg-marigold text-base font-semibold text-ink hover:bg-[#ffc24d] disabled:opacity-50 disabled:hover:bg-marigold">
+      <button disabled={!canStart} onClick={() => (settings.dry_run ? void start(true) : setConfirming(true))} className="press mb-2.5 flex h-11 w-full items-center justify-center gap-2 rounded-md bg-marigold text-base font-semibold text-ink hover:bg-[#ffc24d] disabled:opacity-50 disabled:hover:bg-marigold">
         <Play aria-hidden className="size-5" />Start automation
       </button>
       <div className="mb-3 grid grid-cols-2 gap-2.5">
-        <button disabled={!idle} onClick={() => void start(true)} className={outline}><Layers aria-hidden className="size-4" />Dry run</button>
+        <button disabled={!canStart} onClick={() => void start(true)} className={outline}><Layers aria-hidden className="size-4" />Dry run</button>
         <button disabled={status.state !== "running" && status.state !== "login"} onClick={() => void act(api.stopRun)} className={outline}><Square aria-hidden className="size-4" />Stop</button>
       </div>
       {status.message && <p role="alert" className="mb-3 rounded-md bg-white px-3 py-2 text-brick">{status.message}</p>}
@@ -490,28 +488,19 @@ export function AutomationControl() {
       {catalog.length > 1 && (
         <div className="mb-3 border-b border-white/20 pb-3">
           <div className="mb-2 flex items-center justify-between gap-2">
-            <span className="text-sm font-medium">Run for websites</span>
-            {hasLoggedOutSelected && (
-              <button
-                type="button"
-                disabled={!idle}
-                onClick={() => change({ enabled_portals: loggedInEnabled }, "Switched to logged-in websites only")}
-                className="text-xs font-medium text-marigold underline underline-offset-2 hover:text-white disabled:opacity-50"
-              >
-                Logged in only
-              </button>
-            )}
+            <span className="text-sm font-medium">Run for website</span>
           </div>
-          <div className="flex flex-wrap gap-1.5">
+          <div role="radiogroup" aria-label="Select website to run" className="flex flex-wrap gap-1.5">
             {catalog.map((portal) => {
-              const active = enabled.includes(portal.id);
+              const active = selectedPortal === portal.id;
               const logged = isLoggedIn(portal.id);
               return (
                 <button
                   key={portal.id}
                   type="button"
+                  role="radio"
                   disabled={!idle}
-                  aria-pressed={active}
+                  aria-checked={active}
                   title={logged ? `${portal.name}: logged in` : `${portal.name}: not logged in yet`}
                   onClick={() => togglePortal(portal.id)}
                   className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs font-medium transition-colors disabled:opacity-50 ${

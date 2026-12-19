@@ -129,6 +129,14 @@ class AutomationRunner:
             )
             if total_remaining <= 0:
                 raise ValueError(f"You have reached today's limit of {total_cap} applications.")
+        with self._lock:
+            login_thread = self._thread if self.state == "login" else None
+            if login_thread is not None:
+                self.stop_event.set()
+        if login_thread is not None:
+            login_thread.join(timeout=10.0)
+            if login_thread.is_alive():
+                raise ValueError("Closing the login browser window. Try again in a moment.")
         self._launch("running", lambda: self._run(dry_run, portals=selected_ids))
 
     def stop(self) -> None:
@@ -183,6 +191,7 @@ class AutomationRunner:
                     self._check_login(portal)
                 return
 
+            verified = False
             with open_browser(headless=False) as (_context, page):
                 page.goto(portal.capabilities.login_url, wait_until="domcontentloaded")
                 while not self.stop_event.is_set():
@@ -191,12 +200,11 @@ class AutomationRunner:
                         page.wait_for_timeout(500)
                     except PlaywrightError:
                         break  # the user closed the window
-                    if self._is_portal_logged_in_url(portal, page.url):
-                        with self._lock:
-                            self.state = "checking"
-                        self._verify(page, portal)
-                        return
-            if not self.stop_event.is_set():
+                    if not verified and self._is_portal_logged_in_url(portal, page.url):
+                        verified = True
+                        self.tracker.set_session(True, platform=portal.capabilities.id)
+                        self.note("success", f"Connected to {portal.capabilities.display_name}")
+            if not self.stop_event.is_set() and not verified:
                 with self._lock:
                     self.state = "checking"
                 self._check_login(portal)

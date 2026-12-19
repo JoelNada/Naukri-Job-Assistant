@@ -135,12 +135,17 @@ class TestRuns(AppTestCase):
         page = self.login_page()
         self.call("open_login")
         self.assertEqual(self.call("get_status")["state"], "login")
-        self.assertFalse(self.api.start_run(True)["ok"], "only one task at a time")
         self.assertFalse(self.api.open_login()["ok"])
         self.mocks["open_browser"].assert_called_once_with(headless=False)
         page.url = "https://www.naukri.com/mnjuser/homepage"
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and not self.call("get_status")["setup"]["session"].get("logged_in"):
+            time.sleep(0.05)
+        self.assertTrue(self.call("get_status")["setup"]["session"].get("logged_in"))
+        self.assertEqual(self.call("get_status")["state"], "login")
+        # Starting automation closes the open login window and starts the run.
+        self.assertTrue(self.api.start_run(True)["ok"])
         self.wait_idle()
-        self.assertTrue(self.call("get_status")["setup"]["session"]["logged_in"])
 
     def test_login_is_checked_once_the_window_closes(self) -> None:
         page = self.login_page()
