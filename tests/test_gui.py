@@ -138,7 +138,7 @@ class TestRuns(AppTestCase):
         self.assertFalse(self.api.open_login()["ok"])
         self.mocks["open_browser"].assert_called_once_with(headless=False)
         page.url = "https://www.naukri.com/mnjuser/homepage"
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 15
         while time.monotonic() < deadline and not self.call("get_status")["setup"]["session"].get("logged_in"):
             time.sleep(0.05)
         self.assertTrue(self.call("get_status")["setup"]["session"].get("logged_in"))

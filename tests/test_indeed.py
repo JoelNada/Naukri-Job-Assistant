@@ -208,7 +208,8 @@ class TestIndeedApplyFlows(IndeedBrowserTestCase):
             route.fulfill(status=200, content_type="text/html", body="<title>Other</title>")
 
         self.page.route("**/*", respond)
-        outcome = self.portal.apply_to_job(self.page, JOB, MagicMock())
+        with patch.object(indeed, "human_delay", lambda *_a: self.page.wait_for_timeout(250)):
+            outcome = self.portal.apply_to_job(self.page, JOB, MagicMock())
         self.assertEqual(outcome.status, "applied")
 
     def test_popup_smartapply_tab_and_external_ats_popup_tab(self) -> None:
