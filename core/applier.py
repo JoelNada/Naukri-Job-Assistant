@@ -24,10 +24,11 @@ from core.form_filler import (
     close_container_safely,
     extract_question_from_container,
     fill_question_answer as _fill_drawer_answer,
+    is_page_closed_error,
     safe_click as _safe_click,
+    wait_visible,
 )
-from core.job_scraper import JobListing, is_external_apply_label
-from core.portals.base import ApplyOutcome
+from core.portals.base import ApplyOutcome, JobListing, is_external_apply_label
 from core.questionnaire import QuestionItem, QuestionnaireSolver
 from core.resume_matcher import extract_job_description_from_page
 from core.stopping import RunStopped, check_stop
@@ -69,7 +70,7 @@ def _find_apply_button(page: Page) -> tuple[Locator | None, str]:
     for selector in selectors:
         loc = page.locator(selector).first
         try:
-            if loc.is_visible(timeout=2_000):
+            if wait_visible(loc, timeout=2_000):
                 return loc, (loc.inner_text() or "").strip()
         except Exception:
             continue
@@ -78,9 +79,9 @@ def _find_apply_button(page: Page) -> tuple[Locator | None, str]:
         f":is(span, button, #already-applied):not({_OTHER_JOBS})"
     ).filter(has_text=_APPLIED_LABEL).first
     try:
-        if already_applied.is_visible(timeout=1_500):
+        if wait_visible(already_applied, timeout=1_500):
             txt = (already_applied.inner_text() or "").strip()
-            if txt.lower() == "applied":
+            if _APPLIED_LABEL.match(txt):
                 return already_applied, txt
     except Exception:
         pass
@@ -149,13 +150,13 @@ def _find_questionnaire_drawer(page: Page) -> Locator | None:
     """Return the active questionnaire drawer/modal, ignoring unrelated cookie/promo dialogs."""
     specific = page.locator(".chatbot_Drawer, [class*='chatbot_Drawer'], .apply-questionnaire-modal").first
     try:
-        if specific.is_visible(timeout=4_000):
+        if wait_visible(specific, timeout=4_000):
             return specific
     except Exception:
         pass
     dialog = page.locator("div[role='dialog']:visible").first
     try:
-        if dialog.count() > 0 and dialog.is_visible(timeout=500):
+        if dialog.count() > 0 and wait_visible(dialog, timeout=500):
             has_form = dialog.locator(f"input, textarea, select, {_NAUKRI_PROMPT_SELECTOR}").count() > 0
             if has_form:
                 return dialog
@@ -180,6 +181,9 @@ def _open_job(page: Page, job: JobListing) -> tuple[ApplyOutcome | None, Locator
             return ApplyOutcome("failed", f"Navigation aborted and landed off-Naukri: {page.url}"), None, ""
     human_delay(2.0, 3.5)
 
+    if not is_naukri_url(page.url):
+        return ApplyOutcome("skipped_external", f"Redirected off Naukri: {page.url}"), None, ""
+
     if is_login_page_url(page.url):
         raise SessionExpiredError("Naukri logged you out. Log in again to continue.")
 
@@ -196,7 +200,7 @@ def _open_job(page: Page, job: JobListing) -> tuple[ApplyOutcome | None, Locator
     if re.search(r"\b(login|log in|register|sign in)\b", btn_text, re.IGNORECASE):
         raise SessionExpiredError("Naukri is asking you to log in before applying.")
 
-    if btn_text.strip().lower() == "applied":
+    if _APPLIED_LABEL.match(btn_text.strip()):
         return ApplyOutcome("already_applied_on_site", "Button indicates already applied"), None, ""
 
     if is_external_apply_label(btn_text):
@@ -214,7 +218,7 @@ def _read_description(page: Page) -> str:
         return ""
 
 
-def _tolerate_page_errors(job: JobListing, action: Callable[[], ApplyOutcome]) -> ApplyOutcome:
+def _tolerate_page_errors(job: JobListing, action: Callable[[], ApplyOutcome], page: Page | None = None) -> ApplyOutcome:
     """Turn per-job errors into a failed outcome; problems that affect the whole run propagate."""
     try:
         return action()
@@ -222,6 +226,8 @@ def _tolerate_page_errors(job: JobListing, action: Callable[[], ApplyOutcome]) -
         raise
     except Exception as exc:
         check_stop()  # Stop closes the page, which looks like a page error
+        if is_page_closed_error(exc, page):
+            raise
         logger.warning("Unhandled exception on job %s (%s @ %s): %s", job.job_id, job.title, job.company, exc)
         return ApplyOutcome(status="failed", reason=str(exc)[:200])
 
@@ -233,7 +239,7 @@ def check_job(page: Page, job: JobListing) -> ApplyOutcome:
         early, _btn, btn_text = _open_job(page, job)
         return early or ApplyOutcome("ready", f"Direct Apply verified ({btn_text})", description=_read_description(page))
 
-    return _tolerate_page_errors(job, check)
+    return _tolerate_page_errors(job, check, page)
 
 
 def apply_to_job(
@@ -373,7 +379,7 @@ def apply_to_job(
             next_btn = drawer.locator(
                 "div.sendMsg, button:has-text('Save'), button:has-text('Next'), button:has-text('Submit'), .sendMsgbtn_container"
             ).first
-            if next_btn.count() > 0 and next_btn.is_visible(timeout=1_500):
+            if next_btn.count() > 0 and wait_visible(next_btn, timeout=1_500):
                 _safe_click(next_btn)
             else:
                 try:
@@ -404,7 +410,10 @@ def apply_to_job(
             for _ in range(5):
                 if is_confirmed_applied():
                     return settle_and_return("applied", "Applied just before you pressed Stop")
-                page.wait_for_timeout(250)
+                try:
+                    page.wait_for_timeout(250)
+                except Exception:
+                    break
             return settle_and_return("unconfirmed", "Stopped before Naukri confirmed it")
         logger.warning("Error after clicking Apply on job %s: %s", job.job_id, exc)
         return settle_and_return("unconfirmed", f"Error after clicking Apply: {str(exc)[:150]}")
@@ -421,5 +430,5 @@ def safe_apply_to_job(
 ) -> ApplyOutcome:
     """Apply to a job, turning errors that concern only this job into a failed outcome."""
     return _tolerate_page_errors(
-        job, lambda: apply_to_job(page, job, solver, dry_run=dry_run, match_score=match_score, on_submit=on_submit)
+        job, lambda: apply_to_job(page, job, solver, dry_run=dry_run, match_score=match_score, on_submit=on_submit), page
     )

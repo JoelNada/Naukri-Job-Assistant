@@ -39,8 +39,17 @@ def job_view(record: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _parse_date(stamp: Any) -> date | None:
+    if not stamp or not isinstance(stamp, str):
+        return None
+    try:
+        return datetime.fromisoformat(stamp).date()
+    except ValueError:
+        return None
+
+
 def _days(stamps: Iterable[str | None]) -> Counter[date]:
-    return Counter(datetime.fromisoformat(stamp).date() for stamp in stamps if stamp)
+    return Counter(day for stamp in stamps if (day := _parse_date(stamp)) is not None)
 
 
 def _between(days: Counter[date], today: date, newest: int, oldest: int) -> int:
@@ -57,7 +66,13 @@ def build_insights(records: list[dict[str, Any]], today: date | None = None) -> 
         "offers": _days((r.get("stages") or {}).get("offer") for r in records),
         "rejections": _days((r.get("stages") or {}).get("rejected") for r in records),
     }
-    recent = [r for r in records if r.get("status") != "manual" and (today - datetime.fromisoformat(r["timestamp"]).date()).days < PERIOD_DAYS]
+    recent = [
+        r
+        for r in records
+        if r.get("status") != "manual"
+        and (seen := _parse_date(r.get("timestamp"))) is not None
+        and 0 <= (today - seen).days < PERIOD_DAYS
+    ]
     stages = Counter(effective_stage(r) for r in records)
     applied_by_portal = Counter(record_platform(r) for r in records if applied_on(r))
     return {
@@ -76,9 +91,12 @@ def build_insights(records: list[dict[str, Any]], today: date | None = None) -> 
             for span in RANGES
         },
         "pipeline": {stage: stages[stage] for stage in STAGES},
-        "outcomes": [{"label": status_label(s), "count": n} for s, n in Counter(r["status"] for r in recent).most_common()],
+        "outcomes": [
+            {"label": status_label(s), "count": n}
+            for s, n in Counter(str(r.get("status") or "") for r in recent if r.get("status")).most_common()
+        ],
         "keywords": [
-            {"label": q, "count": n} for q, n in Counter(r["query"] for r in recent if r.get("query") and r["status"] == "applied").most_common(8)
+            {"label": q, "count": n} for q, n in Counter(r["query"] for r in recent if r.get("query") and r.get("status") == "applied").most_common(8)
         ],
         "portals": [
             {"label": portal_display_name(portal), "count": count} for portal, count in applied_by_portal.most_common()

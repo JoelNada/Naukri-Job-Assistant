@@ -31,6 +31,7 @@ a = Analysis(
         "pypdf",
         "rapidfuzz",
         "webview",
+        "core.background",
         "core.form_filler",
         "core.portals.base",
         "core.portals.registry",

@@ -149,49 +149,57 @@ const extractQuestion = (reason: string) => reason.replace(/^(?:\[\d+%\s*Match\]
 
 function UnknownQuestionJobs({ jobs, act }: { jobs: Job[]; act: ReturnType<typeof useStore>["act"] }) {
   const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [shown, setShown] = useState(10);
   return (
-    <ul>
-      {jobs.slice(0, 10).map((job) => {
-        const question = extractQuestion(job.reason || "");
-        const value = answers[job.id] ?? "";
-        return (
-          <li key={job.id} className="space-y-2 border-b border-line/70 py-3 last:border-0">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <div className="min-w-0 flex-1 basis-44">
-                <p className="truncate font-medium">{job.title}</p>
-                <p className="truncate text-sm text-soft">
-                  {job.company}, found {longDate(job.seenOn)}
-                  {job.platformLabel ? ` · ${job.platformLabel}` : ""}
-                </p>
-                {question && <p className="mt-0.5 text-sm font-medium text-ink">Question: {question}</p>}
+    <>
+      <ul>
+        {jobs.slice(0, shown).map((job) => {
+          const question = extractQuestion(job.reason || "");
+          const value = answers[job.id] ?? "";
+          return (
+            <li key={job.id} className="space-y-2 border-b border-line/70 py-3 last:border-0">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div className="min-w-0 flex-1 basis-44">
+                  <p className="truncate font-medium">{job.title}</p>
+                  <p className="truncate text-sm text-soft">
+                    {job.company}, found {longDate(job.seenOn)}
+                    {job.platformLabel ? ` · ${job.platformLabel}` : ""}
+                  </p>
+                  {question && <p className="mt-0.5 text-sm font-medium text-ink">Question: {question}</p>}
+                </div>
+                <button className="btn" disabled={!job.hasLink} onClick={() => void act(() => api.openJob(job.id))}><ExternalLink aria-hidden className="size-4" />Apply on {job.platformLabel || "portal"}</button>
+                <button className="btn" onClick={() => void act(() => api.setStage(job.id, "applied"), "Marked as applied")}>I applied</button>
+                <button className="btn" onClick={() => void act(() => api.dismissJob(job.id), "Dismissed")}>Dismiss</button>
               </div>
-              <button className="btn" disabled={!job.hasLink} onClick={() => void act(() => api.openJob(job.id))}><ExternalLink aria-hidden className="size-4" />Apply on {job.platformLabel || "portal"}</button>
-              <button className="btn" onClick={() => void act(() => api.setStage(job.id, "applied"), "Marked as applied")}>I applied</button>
-              <button className="btn" onClick={() => void act(() => api.dismissJob(job.id), "Dismissed")}>Dismiss</button>
-            </div>
-            {question && (
-              <form
-                className="flex flex-wrap items-center gap-2"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (!value.trim()) return;
-                  void act(() => api.saveQuestionAnswer(question, value.trim(), job.id), "Answer saved for future runs");
-                }}
-              >
-                <input
-                  aria-label={`Answer for ${question}`}
-                  placeholder="Type your answer to remember for future runs..."
-                  value={value}
-                  onChange={(e) => setAnswers({ ...answers, [job.id]: e.target.value })}
-                  className="field min-w-52 flex-1"
-                />
-                <button className="btn btn-primary" disabled={!value.trim()}>Save answer</button>
-              </form>
-            )}
-          </li>
-        );
-      })}
-    </ul>
+              {question && (
+                <form
+                  className="flex flex-wrap items-center gap-2"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!value.trim()) return;
+                    void act(() => api.saveQuestionAnswer(question, value.trim(), job.id), "Answer saved for future runs");
+                  }}
+                >
+                  <input
+                    aria-label={`Answer for ${question}`}
+                    placeholder="Type your answer to remember for future runs..."
+                    value={value}
+                    onChange={(e) => setAnswers({ ...answers, [job.id]: e.target.value })}
+                    className="field min-w-52 flex-1"
+                  />
+                  <button className="btn btn-primary" disabled={!value.trim()}>Save answer</button>
+                </form>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {jobs.length > shown && (
+        <button type="button" className="btn mt-3" onClick={() => setShown(shown + 20)}>
+          Show more ({jobs.length - shown} left)
+        </button>
+      )}
+    </>
   );
 }
 

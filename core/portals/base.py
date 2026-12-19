@@ -21,8 +21,13 @@ _LEGAL_SUFFIXES = re.compile(
     re.IGNORECASE,
 )
 _TITLE_PARENS = re.compile(r"\([^)]*\)")
-_TITLE_EXP_TAIL = re.compile(r"\b\d+\s*[-–to]+\s*\d+\s*(?:yrs?|years?)\b", re.IGNORECASE)
+_TITLE_EXP_TAIL = re.compile(r"\b\d+\s*(?:[-–]|to)\s*\d+\s*(?:yrs?|years?)\b", re.IGNORECASE)
 _NON_ALNUM = re.compile(r"[^a-z0-9]+")
+_LOCATION_OR_MODE_TAIL = re.compile(
+    r"^(?:remote|hybrid|onsite|on[- ]site|wfh|work from home|pan india|india|"
+    r"hyderabad|hyd|bengaluru|bangalore|blr|mumbai|bombay|pune|chennai|kolkata|delhi|new delhi|noida|gurugram|gurgaon|ncr)$",
+    re.IGNORECASE,
+)
 
 
 def host_matches(url: str, allowed_hosts: tuple[str, ...]) -> bool:
@@ -52,7 +57,10 @@ def make_dedupe_key(company: str, title: str) -> str:
     role = _TITLE_PARENS.sub(" ", (title or "").lower())
     role = _TITLE_EXP_TAIL.sub(" ", role)
     # Strip trailing city/mode tags after a dash or pipe, e.g. 'React Dev - Hyderabad'
-    role = re.split(r"\s+[-–|]\s+", role, maxsplit=1)[0]
+    # without stripping role qualifiers like '- Frontend' vs '- Backend' or '- I' vs '- II'.
+    parts = re.split(r"\s+[-–|]\s+", role, maxsplit=1)
+    if len(parts) == 2 and _LOCATION_OR_MODE_TAIL.match(parts[1].strip()):
+        role = parts[0]
     role_norm = _NON_ALNUM.sub(" ", role).strip()
     if not comp_norm or not role_norm or comp_norm == "unknown":
         return ""
@@ -83,10 +91,12 @@ def parse_posted_age_hours(text: str) -> float | None:
         return 0.0
     if "yesterday" in low:
         return 48.0
-    m = re.search(r"(\d+)\s*\+?\s*(min|hr|hour|day|week|month)", low)
+    m = re.search(r"(\d+)\s*\+?\s*(sec|min|hr|hour|day|week|month)", low)
     if not m:
         return None
     value, unit = float(m.group(1)), m.group(2)
+    if unit == "sec":
+        return value / 3600.0
     if unit == "min":
         return value / 60.0
     if unit in ("hr", "hour"):
@@ -163,7 +173,13 @@ _CITY_ALIASES: dict[str, tuple[str, ...]] = {
 
 
 def _tokenize_query(text: str) -> list[str]:
-    return re.findall(r"[a-z0-9+#]+", (text or "").lower())
+    return re.findall(r"[a-z0-9+#]+(?:\.js)?|\.net", (text or "").lower())
+
+
+def _contains_term(term: str, text: str) -> bool:
+    if not term or not text:
+        return False
+    return bool(re.search(r"(?<!\w)" + re.escape(term) + r"(?!\w)", text))
 
 
 def matches_location_filter(job_location: str, target_locations: tuple[str, ...]) -> bool:
@@ -176,7 +192,7 @@ def matches_location_filter(job_location: str, target_locations: tuple[str, ...]
         return True
     for target in targets:
         aliases = _CITY_ALIASES.get(target, (target,))
-        if any(alias in loc_text for alias in aliases):
+        if any(_contains_term(alias, loc_text) for alias in aliases):
             return True
     return False
 
@@ -197,22 +213,28 @@ def matches_query_filter(
     combined = " ".join([title or "", " ".join(skills), summary or ""]).lower()
     combined_norm = re.sub(r"\s+", " ", combined).strip()
     card_tokens = set(_tokenize_query(combined_norm))
+    if "full-stack" in combined_norm or "full stack" in combined_norm:
+        card_tokens.add("fullstack")
 
     for query in active_queries:
         q_norm = re.sub(r"\s+", " ", query.lower()).strip()
-        if q_norm and q_norm in combined_norm:
+        if q_norm and _contains_term(q_norm, combined_norm):
             return query
 
-        if "full stack" in q_norm or "fullstack" in q_norm:
-            if "fullstack" in card_tokens or "full-stack" in combined_norm or (
-                "full" in card_tokens and "stack" in card_tokens
-            ):
-                return query
-
         all_tokens = _tokenize_query(q_norm)
-        distinctive = [tok for tok in all_tokens if tok not in _GENERIC_QUERY_TOKENS and len(tok) >= 2]
+        is_fullstack = "full stack" in q_norm or "fullstack" in q_norm or "full-stack" in q_norm
+        distinctive = [
+            tok for tok in all_tokens
+            if tok not in _GENERIC_QUERY_TOKENS and tok not in ("stack", "fullstack", "full-stack") and len(tok) >= 2
+        ]
+        if is_fullstack:
+            has_fs = "fullstack" in card_tokens or ("full" in card_tokens and "stack" in card_tokens)
+            if has_fs and (not distinctive or all(tok in card_tokens for tok in distinctive)):
+                return query
+            continue
+
         if distinctive:
-            if any(tok in card_tokens for tok in distinctive):
+            if all(tok in card_tokens for tok in distinctive):
                 return query
         elif all_tokens and all(tok in card_tokens for tok in all_tokens):
             return query

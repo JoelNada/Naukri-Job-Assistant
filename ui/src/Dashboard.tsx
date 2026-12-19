@@ -60,8 +60,10 @@ export function Dashboard() {
 function GettingStarted() {
   const { data, status, settings, go, act } = useStore();
   const enabled = settings.enabled_portals?.length ? settings.enabled_portals : ["naukri"];
+  const catalogById = new Map((settings.portal_catalog ?? []).map((p) => [p.id, p]));
   const sessions = status.setup.sessions ?? {};
   const firstLoggedOut = enabled.find((pid) => !(sessions[pid]?.logged_in ?? (pid === "naukri" ? status.setup.session.logged_in : false)));
+  const firstLoggedOutName = firstLoggedOut ? (catalogById.get(firstLoggedOut)?.name ?? firstLoggedOut) : "";
   const hasResumeAndProfile = Boolean(status.setup.resume && (settings.candidate_profile.full_name || settings.candidate_profile.skills));
   const hasKeywords = settings.search_queries.length > 0;
   const allLoggedIn = !firstLoggedOut;
@@ -81,7 +83,7 @@ function GettingStarted() {
       onClick: () => document.getElementById("search-limits")?.scrollIntoView({ behavior: "smooth" }),
     },
     {
-      label: firstLoggedOut ? `Log in to ${firstLoggedOut}` : "Log in to portals",
+      label: firstLoggedOut ? `Log in to ${firstLoggedOutName}` : "Log in to portals",
       done: allLoggedIn,
       onClick: () => { if (!busy && firstLoggedOut) void act(() => api.openLogin(firstLoggedOut)); },
     },
@@ -275,7 +277,7 @@ export function runFigures(counts: Record<string, number>, dryRun: boolean) {
 }
 
 function LastRun() {
-  const { data, go } = useStore();
+  const { data, settings, go } = useStore();
   const run = data.runs[0];
   if (!run) {
     return (
@@ -285,12 +287,15 @@ function LastRun() {
     );
   }
   const { done, skipped, failed } = runFigures(run.counts, run.dry_run);
+  const catalogById = new Map((settings.portal_catalog ?? []).map((p) => [p.id, p.name]));
+  const portalNames = (run.portals ?? []).map((pid) => catalogById.get(pid) ?? pid);
   const figures: [number, string, string][] = [[run.scanned, "Scanned", ""], [done, run.dry_run ? "Ready" : "Applied", ""], [skipped, "Skipped", ""], [failed, "Failed", failed ? "text-brick" : ""]];
   return (
     <Card icon={Play} title="Last run" note="Most recent automation run">
       <div className="mb-1 flex flex-wrap gap-2">
         <Tag tone={RUN_TONES[run.status]}>{RUN_LABELS[run.status]}</Tag>
         {run.dry_run && <Tag tone="bg-mute-tint text-soft">Dry run</Tag>}
+        {portalNames.length > 0 && <Tag tone="bg-paper text-soft">{portalNames.join(", ")}</Tag>}
       </div>
       <p className="text-sm text-soft">{dayAndTime(run.started_at)}, took {duration(run.started_at, run.finished_at)}</p>
       <dl className="my-3 grid grid-cols-4 divide-x divide-line">
@@ -540,7 +545,7 @@ export function AutomationControl() {
       <div className="mt-3 border-t border-white/20 pt-3">
         <div className="mb-1.5 flex items-baseline justify-between"><span className="font-medium">Daily quota</span><span className="text-lg font-semibold">{used} / {cap}</span></div>
         <div role="progressbar" aria-label="Daily quota used" aria-valuemin={0} aria-valuemax={cap} aria-valuenow={Math.min(used, cap)} className="h-2 rounded-sm bg-white/20">
-          <div className="h-2 rounded-sm bg-marigold transition-[width] duration-500 ease-natural" style={{ width: `${Math.min(100, (used / cap) * 100)}%` }} />
+          <div className="h-2 rounded-sm bg-marigold transition-[width] duration-500 ease-natural" style={{ width: `${cap > 0 ? Math.min(100, (used / cap) * 100) : 0}%` }} />
         </div>
         <div className="mt-2.5 space-y-1.5">
           {enabled.map((pid) => {

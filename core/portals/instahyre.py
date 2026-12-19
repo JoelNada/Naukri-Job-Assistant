@@ -17,6 +17,7 @@ from core.form_filler import (
     close_container_safely,
     extract_question_from_container,
     fill_question_answer,
+    is_page_closed_error,
     safe_click,
 )
 from core.portals.base import (
@@ -144,8 +145,16 @@ def _is_apply_api_success(url: str, method: str, status: int) -> bool:
     """Return True when an Instahyre POST/PUT apply API call succeeded."""
     if method.upper() not in ("POST", "PUT") or status not in (200, 201):
         return False
+    if not host_matches(url, INSTAHYRE_CAPABILITIES.allowed_hosts):
+        return False
     path = (urlsplit(url or "").path or "").lower()
-    if any(bad in path for bad in ("not_interested", "not-interested", "decline", "reject", "withdraw")):
+    if any(
+        bad in path
+        for bad in (
+            "not_interested", "not-interested", "decline", "reject", "withdraw",
+            "validate", "draft", "question", "save-progress", "bookmark", "view", "analytics", "log", "start", "init", "status", "preview",
+        )
+    ):
         return False
     return any(
         token in path
@@ -164,7 +173,7 @@ def _has_challenge_widget(page: Page) -> bool:
         challenge = page.locator(
             "iframe[src*='turnstile' i], iframe[src*='recaptcha' i], iframe[src*='hcaptcha' i], #cf-challenge-running"
         )
-        return challenge.count() > 0
+        return challenge.locator("visible=true").count() > 0
     except Exception:
         return False
 
@@ -429,7 +438,7 @@ class InstahyrePortal:
             card = cards.nth(idx)
             try:
                 # Skip cards explicitly marked Applied inside the feed.
-                if card.locator("span, button, .applied-badge").filter(has_text=_APPLIED_LABEL).count() > 0:
+                if card.locator("span, button, .applied-badge").filter(has_text=_APPLIED_LABEL).locator("visible=true").count() > 0:
                     continue
 
                 raw_id = (
@@ -583,6 +592,8 @@ class InstahyrePortal:
                 return ApplyOutcome("failed", f"Navigation aborted and landed off-Instahyre: {page.url}"), None, ""
         human_delay(2.0, 3.5)
 
+        if not self.is_portal_url(page.url):
+            return ApplyOutcome("skipped_external", f"Redirected to external URL: {page.url}"), None, ""
         if self.is_login_url(page.url):
             raise SessionExpiredError("Instahyre logged you out. Log in again to continue.")
         if self.is_access_denied(page, status_code):
@@ -613,6 +624,8 @@ class InstahyrePortal:
             raise
         except Exception as exc:
             check_stop()
+            if is_page_closed_error(exc):
+                raise
             logger.warning("Unhandled exception on Instahyre job %s (%s @ %s): %s", job.job_id, job.title, job.company, exc)
             return ApplyOutcome(status="failed", reason=str(exc)[:200])
 

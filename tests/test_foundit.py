@@ -108,7 +108,8 @@ class TestFounditApplyFlows(FounditBrowserTestCase):
                 route.fulfill(status=200, content_type="text/html", body=html)
 
         self.page.route("**/*", respond)
-        outcome = self.portal.apply_to_job(self.page, JOB, MagicMock())
+        with patch.object(foundit, "human_delay", lambda *_a: self.page.wait_for_timeout(100)):
+            outcome = self.portal.apply_to_job(self.page, JOB, MagicMock())
         self.assertEqual(outcome.status, "applied")
 
     def test_screening_modal_submits_and_confirms(self) -> None:

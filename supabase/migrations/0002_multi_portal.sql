@@ -37,7 +37,7 @@ alter table public.applications
   add constraint applications_status_check check (status in (
     'applied', 'unconfirmed', 'dry_run', 'already_applied_on_site', 'skipped_external',
     'skipped_low_match', 'skipped_unknown_question', 'skipped_cross_portal_duplicate',
-    'ai_limit', 'blocked', 'failed', 'manual'
+    'skipped_filtered', 'ai_limit', 'blocked', 'failed', 'manual'
   )),
   add constraint applications_user_platform_external_key unique (user_id, platform, external_job_id);
 

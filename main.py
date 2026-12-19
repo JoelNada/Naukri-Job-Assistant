@@ -9,10 +9,12 @@ import config
 from core.background import run_once
 from core.browser import has_saved_profile
 from core.notifier import setup_logging
+from core.portals.registry import list_portals
 from save_session import run_interactive_login
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    choices = [p.capabilities.id for p in list_portals()]
     parser = argparse.ArgumentParser(description="Search your enabled job portals and apply once, without the window")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="Test search, filtering, and forms without submitting.")
@@ -23,7 +25,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--portal",
         default="naukri",
-        help="Portal for --login (naukri, foundit, instahyre, cutshort, indeed, or 'all' for enabled portals).",
+        choices=[*choices, "all"],
+        help="Portal for --login (or 'all' for enabled portals).",
     )
     parser.add_argument("--headed", action="store_true", help="Show the browser window during this run.")
     parser.add_argument("--skip-refresh", action="store_true", help="Skip the profile headline refresh.")
@@ -38,7 +41,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.login:
         targets = list(config.ENABLED_PORTALS) if args.portal == "all" else [args.portal]
-        return 0 if all(run_interactive_login(pid) for pid in targets) else 1
+        results = [run_interactive_login(pid) for pid in targets]
+        return 0 if all(results) else 1
     if not has_saved_profile() and sys.stdin is not None and sys.stdin.isatty() and not run_interactive_login():
         return 1
     return run_once(

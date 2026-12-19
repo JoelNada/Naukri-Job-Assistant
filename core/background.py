@@ -37,14 +37,18 @@ def run_once(
             logger.info("Today's limit of %d applications is already used.", total_cap)
             tracker.mark_run_completed()
             return 0
-    if any(p.capabilities.discovery_mode != "feed" for p in portals) and not config.SEARCH_QUERIES:
-        return _failed("Add at least one job keyword under Search & limits first.", 1)
+    if not config.SEARCH_QUERIES:
+        feed_only = [p for p in portals if p.capabilities.discovery_mode == "feed"]
+        if not feed_only:
+            return _failed("Add at least one job keyword under Search & limits first.", 1)
+        logger.warning("No job keywords configured; running feed-only portals (%s).", ", ".join(p.capabilities.display_name for p in feed_only))
+        portals = feed_only
     if not has_saved_profile():
         return _failed(NO_LOGIN, 2)
 
     runner = AutomationRunner(tracker)
     tracker.mark_run_started(dry_run=dry_run)
-    runner.run_here(dry_run, limit=limit, headless=headless, refresh=refresh)
+    runner.run_here(dry_run, limit=limit, headless=headless, refresh=refresh, portals=[p.capabilities.id for p in portals])
     if runner.error is None:
         tracker.mark_run_completed(dry_run=dry_run)
         runner.wait_for_summary()

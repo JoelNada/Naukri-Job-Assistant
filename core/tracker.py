@@ -142,16 +142,24 @@ class JobTracker:
 
     def _lookup_key(self, job_id: str, platform: str | None = None) -> str:
         raw = str(job_id)
+        portal = (platform or "").strip().lower()
+        if portal and portal != DEFAULT_PORTAL_ID:
+            prefixed = make_job_id(portal, raw)
+            if prefixed in self.data["jobs"]:
+                return prefixed
+            if raw in self.data["jobs"] and record_platform(self.data["jobs"][raw]) == portal:
+                return raw
+            return prefixed
         if raw in self.data["jobs"]:
             return raw
-        if platform is None or platform == DEFAULT_PORTAL_ID:
+        if not portal or portal == DEFAULT_PORTAL_ID:
             bare = raw.removeprefix(f"{DEFAULT_PORTAL_ID}:")
             if bare in self.data["jobs"]:
                 return bare
             prefixed = f"{DEFAULT_PORTAL_ID}:{bare}"
             if prefixed in self.data["jobs"]:
                 return prefixed
-        return make_job_id(platform, raw) if platform else raw
+        return make_job_id(portal, raw) if portal else raw
 
     def save(self) -> None:
         """Atomically persist tracker state to disk."""
@@ -365,7 +373,7 @@ class JobTracker:
         """Save a job's outcome and, if given, the progress of the run it belongs to."""
         portal = (platform or DEFAULT_PORTAL_ID).strip().lower()
         key = self._lookup_key(job_id, portal)
-        if self.data["open"].get("job", {}).get("job_id") in (str(job_id), key):
+        if (self.data["open"].get("job") or {}).get("job_id") in (str(job_id), key):
             del self.data["open"]["job"]
         if run:
             self.data["open"]["run"] = run
@@ -564,7 +572,7 @@ class JobTracker:
 
     @_synced
     def add_run(self, run: dict) -> None:
-        if self.data["open"].get("run", {}).get("started_at") == run["started_at"]:
+        if (self.data["open"].get("run") or {}).get("started_at") == run["started_at"]:
             del self.data["open"]["run"]
         self.data["history"] = [*self.data["history"], run][-MAX_RUN_HISTORY:]
         self.save()

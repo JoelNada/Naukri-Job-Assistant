@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from core.portals.registry import portal_display_name
+from core.tracker import record_platform
 
 STATUS_LABELS = {
     "applied": "Applied",
@@ -32,14 +33,16 @@ def status_label(status: str) -> str:
 
 def match_percent(reason: str) -> str:
     """Return the resume match recorded in a job's reason, such as '72%', or an empty string."""
-    found = re.search(r"(\d+)\s*%\s*match", reason or "", re.IGNORECASE)
+    found = re.match(r"^\[?(\d+)\s*%\s*match\b", (reason or "").strip(), re.IGNORECASE)
     return f"{found.group(1)}%" if found else ""
 
 
 def _safe_cell(value: Any) -> str:
     """Stop spreadsheets from running text taken from job pages as a formula."""
-    text = str(value or "")
-    return f"'{text}" if text.startswith(("=", "+", "-", "@", "\t", "\r")) else text
+    text = "" if value is None else str(value)
+    if text.startswith(("=", "+", "-", "@", "\t", "\r", "\n")) or text.lstrip().startswith(("=", "+", "-", "@")):
+        return f"'{text}"
+    return text
 
 
 def export_jobs_csv(jobs: Iterable[dict[str, Any]], path: str | Path) -> None:
@@ -49,7 +52,9 @@ def export_jobs_csv(jobs: Iterable[dict[str, Any]], path: str | Path) -> None:
         writer.writerow(["Portal", "Job ID", "Title", "Company", "Status", "Match", "Reason", "Date", "Link"])
         for job in jobs:
             reason = str(job.get("reason") or "")
-            platform = str(job.get("platform") or ("manual" if job.get("manual") else "naukri"))
+            platform = record_platform(job)
+            raw_url = str(job.get("url") or "").strip()
+            safe_url = raw_url if raw_url.startswith(("https://", "http://")) else ""
             row = [
                 portal_display_name(platform),
                 job.get("job_id"),
@@ -59,6 +64,6 @@ def export_jobs_csv(jobs: Iterable[dict[str, Any]], path: str | Path) -> None:
                 match_percent(reason),
                 reason,
                 str(job.get("timestamp") or "").replace("T", " "),
-                job.get("url"),
+                safe_url,
             ]
             writer.writerow([_safe_cell(value) for value in row])

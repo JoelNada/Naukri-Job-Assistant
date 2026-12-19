@@ -205,7 +205,7 @@ def collect_jobs(
     should_stop: Callable[[], bool] = lambda: False,
 ) -> list[JobListing]:
     """Iterate configured search queries and paginate to collect unique job listings."""
-    search_queries = queries or config.SEARCH_QUERIES
+    search_queries = config.SEARCH_QUERIES if queries is None else queries
     max_pages_per_query = config.MAX_PAGES_PER_QUERY if max_pages_per_query is None else max_pages_per_query
     target_locations = config.TARGET_LOCATIONS if locations is None else locations
 

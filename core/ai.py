@@ -1,4 +1,4 @@
-"""The one place every Gemini request goes through: it paces requests, waits out short limits and reports real ones."""
+"""The one place every AI request goes through: paces requests, waits out short limits, falls back cleanly."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ import time
 import urllib.error
 import urllib.request
 from typing import Any, Callable
+from urllib.parse import urlsplit
 
 import config
 from core.stopping import interruptible, pause
@@ -17,13 +18,15 @@ from core.stopping import interruptible, pause
 logger = logging.getLogger(__name__)
 
 AI_LIMIT_MESSAGE = "Gemini API limit reached"
-DEFAULT_MODEL = "gemini-3.8-flash"
+DEFAULT_MODEL = config.GEMINI_MODEL_OPTIONS[0]
 # Seconds to wait before each new try when Gemini does not say how long. A per-minute limit clears within these.
 LIMIT_WAITS = (15.0, 30.0, 60.0)
 # Gemini asking for a longer wait than this is not a per-minute limit.
 LONGEST_WAIT = 120.0
 BUSY_WAIT = 3.0
 BUSY_CODES = (500, 502, 503, 504)
+_LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+_KEY_PATTERN = re.compile(r"\b(?:sk|gsk|AIza)[A-Za-z0-9_\-]{12,}\b")
 
 _LIMIT_TEXT = re.compile(r"\b429\b|resource[_ ]exhausted|quota|rate[ -]?limit|too many requests", re.IGNORECASE)
 # No number of minutes brings these back: the day's requests are used up, or the key has no allowance at all.
@@ -33,6 +36,26 @@ _RETRY_AFTER = re.compile(r"retry(?:Delay['\"]?\s*[:=]\s*['\"]?| in )(\d+(?:\.\d
 
 class AiLimitError(RuntimeError):
     """The user's AI key is out of requests for now. The job needs the user, not a profile change."""
+
+
+def _is_local_url(url: str) -> bool:
+    host = (urlsplit(url or "").hostname or "").lower()
+    return host in _LOCAL_HOSTS
+
+
+def _redact_secret(text: str, secret: str = "") -> str:
+    cleaned = text.replace(secret, "[redacted]") if secret else text
+    return _KEY_PATTERN.sub("[redacted]", cleaned)
+
+
+def _validate_base_url(base_url: str, *, has_key: bool) -> bool:
+    parsed = urlsplit(base_url or "")
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return False
+    if has_key and parsed.scheme == "http" and not _is_local_url(base_url):
+        logger.warning("Refusing to send backup AI API key over plaintext http:// URL: %s", parsed.hostname)
+        return False
+    return True
 
 
 def _fallback_target() -> tuple[str, str, str, str] | None:
@@ -46,7 +69,12 @@ def _fallback_target() -> tuple[str, str, str, str] | None:
     api_key = str(getattr(config, "AI_FALLBACK_API_KEY", "") or "").strip()
     if not base_url or not model:
         return None
-    if provider != "ollama" and not api_key:
+    needs_key = bool(preset.get("needs_key", True))
+    if provider == "custom" and _is_local_url(base_url):
+        needs_key = False
+    if needs_key and not api_key:
+        return None
+    if not _validate_base_url(base_url, has_key=bool(api_key)):
         return None
     return provider, base_url, model, api_key
 
@@ -63,6 +91,8 @@ def has_any_ai() -> bool:
 
 def send_openai_compatible(prompt: str, *, base_url: str, model: str, api_key: str = "") -> str:
     """Send a single text prompt to an OpenAI-compatible /chat/completions endpoint."""
+    if not _validate_base_url(base_url, has_key=bool(api_key)):
+        raise ValueError("Backup AI base URL must use https:// (or http:// for localhost only).")
     url = f"{base_url.rstrip('/')}/chat/completions"
     payload = json.dumps(
         {
@@ -81,7 +111,7 @@ def send_openai_compatible(prompt: str, *, base_url: str, model: str, api_key: s
     except urllib.error.HTTPError as exc:
         detail = ""
         try:
-            detail = exc.read().decode("utf-8", errors="replace")[:300]
+            detail = _redact_secret(exc.read().decode("utf-8", errors="replace")[:300], api_key)
         except Exception:
             pass
         if exc.code == 429:
@@ -92,6 +122,9 @@ def send_openai_compatible(prompt: str, *, base_url: str, model: str, api_key: s
         raise RuntimeError("Backup AI returned an unexpected response.")
     message = choices[0].get("message") if isinstance(choices[0], dict) else None
     content = message.get("content") if isinstance(message, dict) else ""
+    if isinstance(content, list):
+        parts = [str(item.get("text") or "") for item in content if isinstance(item, dict) and item.get("text")]
+        return "\n".join(parts).strip()
     return str(content or "").strip()
 
 
@@ -128,11 +161,15 @@ class Gate:
         self.requests = 0  # sent since the last reset, so a run can report what it used
         self._gap = 0.0
         self._last = 0.0
+        self._gemini_exhausted = False
         self._lock = threading.Lock()
 
     def reset(self) -> None:
-        self.requests = 0
-        self._gap = 0.0
+        with self._lock:
+            self.requests = 0
+            self._gap = 0.0
+            self._last = 0.0
+            self._gemini_exhausted = False
 
     def _learn_pace(self, exc: BaseException) -> None:
         """Gemini's refusal says how many requests a minute are allowed. Keep to that from now on."""
@@ -145,7 +182,10 @@ class Gate:
 
     def _send_fallback(self, contents: Any, *, in_run: bool) -> str | None:
         target = _fallback_target()
-        if target is None or not isinstance(contents, str):
+        if target is None:
+            return None
+        if not isinstance(contents, str):
+            logger.info("Backup AI provider only supports text prompts; skipping multimodal fallback.")
             return None
         provider, base_url, fb_model, api_key = target
         logger.info("Using backup AI provider '%s' (%s).", provider, fb_model)
@@ -161,13 +201,14 @@ class Gate:
         Automatically falls back to the configured backup OpenAI-compatible provider when Gemini
         is unconfigured or hits its quota limit. Raises AiLimitError when no AI capacity remains.
         """
-        if client is None:
+        skip_gemini = self._gemini_exhausted and _fallback_target() is not None
+        if client is None or skip_gemini:
             with self._lock:
                 self.requests += 1
             fb = self._send_fallback(contents, in_run=in_run)
             if fb is not None:
                 return fb
-            raise AiLimitError("No AI provider configured.")
+            raise AiLimitError(AI_LIMIT_MESSAGE if self._gemini_exhausted else "No AI provider configured.")
 
         wait: Callable[[float], None] = pause if in_run else time.sleep
         limited = busy = 0
@@ -189,11 +230,15 @@ class Gate:
                     seconds = wait_for_limit(exc, limited)
                     if seconds is None:
                         logger.warning("Gemini limit reached: %s", str(exc)[:300])
+                        with self._lock:
+                            self._gemini_exhausted = True
                         try:
                             fb = self._send_fallback(contents, in_run=in_run)
+                        except AiLimitError:
+                            raise
                         except Exception as fb_exc:
-                            logger.warning("Backup AI fallback also failed: %s", str(fb_exc)[:200])
-                            raise AiLimitError(AI_LIMIT_MESSAGE) from exc
+                            logger.warning("Backup AI fallback failed: %s", str(fb_exc)[:200])
+                            raise
                         if fb is not None:
                             return fb
                         raise AiLimitError(AI_LIMIT_MESSAGE) from exc

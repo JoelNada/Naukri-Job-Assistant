@@ -59,5 +59,5 @@ if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
     args = _parse_args()
     targets = list(config.ENABLED_PORTALS) if args.portal == "all" else [args.portal]
-    ok = all(run_interactive_login(pid) for pid in targets)
+    ok = all([run_interactive_login(pid) for pid in targets])
     sys.exit(0 if ok else 1)

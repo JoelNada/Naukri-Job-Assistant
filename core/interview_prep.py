@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 from typing import Any
 
 from core.ai import GATE, fallback_configured
@@ -23,27 +22,40 @@ def _texts(value: Any, limit: int, length: int = 300) -> list[str]:
 
 
 def parse_prep(raw: str) -> dict[str, Any]:
-    """Turn Gemini's reply into the fields the Interviews page shows, dropping anything malformed."""
-    found = re.search(r"\{.*\}", raw or "", re.DOTALL)
-    if not found:
-        raise ValueError("Gemini did not return interview preparation.")
-    data = json.loads(found.group(0))
-    if not isinstance(data, dict):
-        raise ValueError("Gemini did not return interview preparation.")
+    """Turn the AI reply into the fields the Interviews page shows, dropping anything malformed."""
+    decoder = json.JSONDecoder()
+    text = raw or ""
+    data: dict[str, Any] | None = None
+    idx = text.find("{")
+    while idx != -1:
+        try:
+            value, _end = decoder.raw_decode(text, idx)
+            if isinstance(value, dict):
+                data = value
+                break
+        except json.JSONDecodeError:
+            pass
+        idx = text.find("{", idx + 1)
+    if data is None:
+        raise ValueError("AI did not return interview preparation.")
+    raw_questions = data.get("questions")
     questions = []
-    for item in data.get("questions") or []:
-        if isinstance(item, dict) and str(item.get("question") or "").strip():
-            questions.append(
-                {
-                    "question": str(item["question"]).strip()[:300],
-                    "why": str(item.get("why") or "").strip()[:300],
-                    "points": _texts(item.get("points"), 5),
-                }
-            )
+    if isinstance(raw_questions, list):
+        for item in raw_questions:
+            if isinstance(item, dict) and isinstance(item.get("question"), str) and item["question"].strip():
+                why = item.get("why")
+                questions.append(
+                    {
+                        "question": item["question"].strip()[:300],
+                        "why": why.strip()[:300] if isinstance(why, str) else "",
+                        "points": _texts(item.get("points"), 5),
+                    }
+                )
     if not questions:
-        raise ValueError("Gemini did not return any interview questions.")
+        raise ValueError("AI did not return any interview questions.")
+    summary = data.get("summary")
     return {
-        "summary": str(data.get("summary") or "").strip()[:600],
+        "summary": summary.strip()[:600] if isinstance(summary, str) else "",
         "questions": questions[:MAX_QUESTIONS],
         "revise": _texts(data.get("revise"), 8, 120),
         "ask": _texts(data.get("ask"), 5),

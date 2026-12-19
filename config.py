@@ -89,29 +89,33 @@ GEMINI_MODEL_OPTIONS: list[str] = [
 ]
 GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip()
 # Optional backup / alternative OpenAI-compatible AI provider (Groq, OpenRouter, OpenAI, local Ollama)
-AI_FALLBACK_PROVIDERS: dict[str, dict[str, str]] = {
-    "none": {"label": "None (Gemini only)", "base_url": "", "default_model": ""},
+AI_FALLBACK_PROVIDERS: dict[str, dict[str, Any]] = {
+    "none": {"label": "None (Gemini only)", "base_url": "", "default_model": "", "needs_key": False},
     "groq": {
         "label": "Groq",
         "base_url": "https://api.groq.com/openai/v1",
         "default_model": "llama-3.3-70b-versatile",
+        "needs_key": True,
     },
     "openrouter": {
         "label": "OpenRouter",
         "base_url": "https://openrouter.ai/api/v1",
         "default_model": "meta-llama/llama-3.3-70b-instruct:free",
+        "needs_key": True,
     },
     "openai": {
         "label": "OpenAI",
         "base_url": "https://api.openai.com/v1",
         "default_model": "gpt-4o-mini",
+        "needs_key": True,
     },
     "ollama": {
         "label": "Ollama (local, free, no key)",
         "base_url": "http://localhost:11434/v1",
         "default_model": "llama3.2",
+        "needs_key": False,
     },
-    "custom": {"label": "Custom OpenAI-compatible", "base_url": "", "default_model": ""},
+    "custom": {"label": "Custom OpenAI-compatible", "base_url": "", "default_model": "", "needs_key": True},
 }
 AI_FALLBACK_PROVIDER: str = os.getenv("AI_FALLBACK_PROVIDER", "none").strip().lower()
 AI_FALLBACK_API_KEY: str = os.getenv("AI_FALLBACK_API_KEY", "").strip()
@@ -121,7 +125,10 @@ RESUME_MATCH_LOCAL_ONLY: bool = False
 
 # Optional Email notification settings
 SMTP_HOST: str = os.getenv("SMTP_HOST", "smtp.gmail.com").strip()
-SMTP_PORT: int = int(os.getenv("SMTP_PORT", "587"))
+try:
+    SMTP_PORT: int = int(os.getenv("SMTP_PORT", "587").strip() or "587")
+except ValueError:
+    SMTP_PORT = 587
 SMTP_USER: str = os.getenv("SMTP_USER", "").strip()
 SMTP_PASSWORD: str = os.getenv("SMTP_PASSWORD", "").strip()
 NOTIFY_EMAIL_TO: str = os.getenv("NOTIFY_EMAIL_TO", "").strip()
@@ -294,16 +301,18 @@ def apply_user_config(cfg: dict[str, Any]) -> None:
         EXPERIENCE_YEARS = max(0, int(cfg["experience_years"]))
     if "freshness_days" in cfg:
         FRESHNESS_DAYS = max(1, int(cfg["freshness_days"]))
-    unit = str(cfg.get("freshness_unit", "days")).strip().lower()
-    FRESHNESS_UNIT = unit if unit in ("days", "hours") else "days"
+    if "freshness_unit" in cfg:
+        unit = str(cfg.get("freshness_unit") or FRESHNESS_UNIT).strip().lower()
+        FRESHNESS_UNIT = unit if unit in ("days", "hours") else "days"
     if "freshness_value" in cfg:
         FRESHNESS_VALUE = max(1, int(cfg["freshness_value"]))
-    else:
-        FRESHNESS_VALUE = FRESHNESS_DAYS
-    if FRESHNESS_UNIT == "days":
-        FRESHNESS_DAYS = FRESHNESS_VALUE
-    else:
-        FRESHNESS_DAYS = max(1, math.ceil(FRESHNESS_VALUE / 24))
+    elif "freshness_days" in cfg or "freshness_unit" in cfg:
+        FRESHNESS_VALUE = FRESHNESS_DAYS if FRESHNESS_UNIT == "days" else FRESHNESS_DAYS * 24
+    if "freshness_days" in cfg or "freshness_unit" in cfg or "freshness_value" in cfg:
+        if FRESHNESS_UNIT == "days":
+            FRESHNESS_DAYS = FRESHNESS_VALUE
+        else:
+            FRESHNESS_DAYS = max(1, math.ceil(FRESHNESS_VALUE / 24))
     if "max_pages_per_query" in cfg:
         MAX_PAGES_PER_QUERY = max(1, int(cfg["max_pages_per_query"]))
     if "daily_cap" in cfg:
@@ -379,7 +388,7 @@ def _keep_corrupt_copy() -> None:
     try:
         text = USER_CONFIG_FILE.read_text(encoding="utf-8", errors="replace")
         names = "|".join(SECRET_KEYS)
-        text = re.sub(rf'("(?:{names})"\s*:\s*)"[^"\n]*"?', r'\1""', text)
+        text = re.sub(rf'("(?:{names})"\s*:\s*)"(?:\\.|[^"\\\n])*"?', r'\1""', text)
         USER_CONFIG_FILE.with_suffix(".corrupt").write_text(text, encoding="utf-8")
     except OSError as exc:
         logger.warning("Could not keep a copy of the unreadable settings file: %s", exc)
@@ -391,7 +400,7 @@ def _migrate_plaintext_secrets(stored: dict[str, Any]) -> None:
     if not found:
         return
     # Remove the plain-text copies only once every secret is safely stored elsewhere.
-    if all(set_secret(name, str(stored[name]).strip()) for name in found if stored[name]):
+    if all(set_secret(name, str(stored[name]).strip()) for name in found if str(stored[name] or "").strip()):
         _write_user_config_file(stored)
         logger.info("Moved saved keys and passwords into the system credential store.")
 

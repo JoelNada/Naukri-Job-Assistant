@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import re
 from typing import Callable
-from urllib.parse import parse_qs, quote_plus, urlsplit
+from urllib.parse import parse_qs, quote_plus, urljoin, urlsplit
 
 from playwright.sync_api import Locator, Page
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
@@ -16,7 +16,9 @@ from core.form_filler import (
     DEFAULT_DISALLOWED_PROMPTS,
     extract_question_from_container,
     fill_question_answer,
+    is_page_closed_error,
     safe_click,
+    wait_visible,
 )
 from core.portals.base import (
     ApplyOutcome,
@@ -121,7 +123,7 @@ def extract_job_id_from_url(url: str) -> str:
         return ""
     parts = urlsplit(url)
     query_params = {k.lower(): v[0] for k, v in parse_qs(parts.query).items() if v}
-    for key in ("jk", "vjk", "fccid"):
+    for key in ("jk", "vjk"):
         val = query_params.get(key, "").strip()
         if val and re.fullmatch(r"[A-Za-z0-9_-]{6,32}", val):
             return val
@@ -151,8 +153,13 @@ def _is_apply_api_success(url: str, method: str, status: int) -> bool:
     """Return True only when an Indeed final application submission API call succeeded."""
     if method.upper() not in ("POST", "PUT") or status not in (200, 201):
         return False
+    if not host_matches(url, INDEED_CAPABILITIES.allowed_hosts):
+        return False
     path = (urlsplit(url or "").path or "").lower()
-    if any(bad in path for bad in ("continue", "resume", "validate", "draft", "save-progress", "analytics", "log")):
+    if any(
+        bad in path
+        for bad in ("continue", "resume", "validate", "draft", "save-progress", "analytics", "log", "question", "bookmark", "view", "status", "preview")
+    ):
         return False
     return any(
         token in path
@@ -183,7 +190,7 @@ def _has_challenge_widget(page: Page) -> bool:
             "iframe[src*='turnstile' i], iframe[src*='recaptcha' i], iframe[src*='hcaptcha' i], "
             "#cf-challenge-running, #challenge-running, .cf-turnstile, [data-testid='captcha-container']"
         )
-        return challenge.count() > 0
+        return challenge.locator("visible=true").count() > 0
     except Exception:
         return False
 
@@ -266,9 +273,11 @@ def _find_apply_button(page: Page) -> tuple[Locator | None, str, bool]:
         f"a:has-text('Apply on company site'), button:has-text('Apply on company site')):not({_OTHER_JOBS})"
     ).first
     try:
-        if external.is_visible(timeout=1_500):
+        if wait_visible(external, timeout=1_500):
             txt = (external.inner_text() or "").strip()
-            if _EXTERNAL_ONLY_RE.search(txt) or (external.get_attribute("href") and not host_matches(external.get_attribute("href") or "", INDEED_CAPABILITIES.allowed_hosts)):
+            href = (external.get_attribute("href") or "").strip()
+            resolved = urljoin(page.url or "", href) if href and not href.startswith(("#", "javascript:")) else ""
+            if _EXTERNAL_ONLY_RE.search(txt) or (resolved and not host_matches(resolved, INDEED_CAPABILITIES.allowed_hosts)):
                 return external, txt or "Apply on company site", True
     except Exception:
         pass
@@ -608,6 +617,8 @@ class IndeedPortal:
                 return ApplyOutcome("failed", f"Navigation aborted and landed off-Indeed: {page.url}"), None, ""
         human_delay(2.0, 3.5)
 
+        if not self.is_portal_url(page.url):
+            return ApplyOutcome("skipped_external", f"Redirected to external URL: {page.url}"), None, ""
         if self.is_login_url(page.url):
             raise SessionExpiredError("Indeed logged you out. Log in again to continue.")
         if self.is_access_denied(page, status_code):
@@ -638,6 +649,8 @@ class IndeedPortal:
             raise
         except Exception as exc:
             check_stop()
+            if is_page_closed_error(exc):
+                raise
             logger.warning("Unhandled exception on Indeed job %s (%s @ %s): %s", job.job_id, job.title, job.company, exc)
             return ApplyOutcome(status="failed", reason=str(exc)[:200])
 
@@ -811,16 +824,17 @@ class IndeedPortal:
                 popup_page = new_pages[-1]
                 try:
                     if not popup_page.url or popup_page.url == "about:blank":
-                        popup_page.wait_for_url(lambda u: bool(u) and u != "about:blank", timeout=5_000)
+                        popup_page.wait_for_url(lambda u: bool(u) and u != "about:blank", timeout=8_000)
                     popup_page.wait_for_load_state("domcontentloaded", timeout=8_000)
                 except Exception:
                     pass
                 _attach(popup_page)
                 active = popup_page
 
+            if not active.url or active.url == "about:blank":
+                return settle_and_return("unconfirmed", "SmartApply tab did not finish loading", active)
             if self.is_login_url(active.url):
-                cleanup()
-                raise SessionExpiredError("Indeed asked you to sign in during SmartApply.")
+                return settle_and_return("failed", "Indeed asked you to sign in during SmartApply", active)
             if self.is_access_denied(active):
                 return settle_and_return("blocked", "Indeed asked for verification during SmartApply", active)
             if not self.is_portal_url(active.url):
@@ -840,8 +854,7 @@ class IndeedPortal:
             for _step in range(12):
                 check_stop()
                 if self.is_login_url(active.url):
-                    cleanup()
-                    raise SessionExpiredError("Indeed asked you to sign in during SmartApply.")
+                    return settle_and_return("failed", "Indeed asked you to sign in during SmartApply", active)
                 if self.is_access_denied(active):
                     return settle_and_return("blocked", "Indeed asked for verification during SmartApply", active)
                 if not self.is_portal_url(active.url):
@@ -896,7 +909,10 @@ class IndeedPortal:
                 for _ in range(5):
                     if is_confirmed_applied(active):
                         return settle_and_return("applied", "Applied just before you pressed Stop", active)
-                    active.wait_for_timeout(250)
+                    try:
+                        active.wait_for_timeout(250)
+                    except Exception:
+                        break
                 return settle_and_return("unconfirmed", "Stopped before Indeed confirmed it", active)
             logger.warning("Error after clicking Apply on Indeed job %s: %s", job.job_id, exc)
             return settle_and_return("unconfirmed", f"Error after clicking Apply: {str(exc)[:150]}", active)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 import logging
 import random
+import re
 import threading
 from collections import Counter, deque
 from dataclasses import dataclass
@@ -36,7 +37,7 @@ from core.profile_refresher import refresh_profile
 from core.questionnaire import QuestionnaireSolver, build_candidate_context, extract_resume_text
 from core.resume_matcher import BATCH_SIZE, quick_score, score_jobs, score_key
 from core.stopping import STOP, RunStopped, check_stop, pause
-from core.tracker import CAP_STATUSES, JobTracker, record_platform
+from core.tracker import CAP_STATUSES, JobTracker, applied_on, record_platform
 
 logger = logging.getLogger(__name__)
 
@@ -131,13 +132,16 @@ class AutomationRunner:
         self._launch("running", lambda: self._run(dry_run, portals=selected_ids))
 
     def stop(self) -> None:
-        if self.state == "login":
-            self.stop_event.set()
-        elif self.state == "running":
+        with self._lock:
+            if self.state in ("login", "checking"):
+                self.stop_event.set()
+                return
+            if self.state != "running":
+                return
             self.state = "stopping"
             self.stop_event.set()
-            self.note("info", "Stopping")
-            self._close_page()
+        self.note("info", "Stopping")
+        self._close_page()
 
     def _close_page(self) -> None:
         """End a page load the run is waiting for, unless an application was just sent and needs its answer."""
@@ -148,7 +152,12 @@ class AutomationRunner:
             # Playwright belongs to the run's thread, so ask that thread's event loop to do it. This uses its
             # internals: TestStop fails if an update changes them.
             loop = page._loop
-            loop.call_soon_threadsafe(lambda: loop.create_task(page._impl_obj.close(run_before_unload=False, reason="Stop was pressed")))
+
+            def _schedule_close() -> None:
+                task = loop.create_task(page._impl_obj.close(run_before_unload=False, reason="Stop was pressed"))
+                task.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
+
+            loop.call_soon_threadsafe(_schedule_close)
         except (AttributeError, RuntimeError) as exc:
             logger.debug("The run will stop after the current page load: %s", exc)
 
@@ -163,9 +172,14 @@ class AutomationRunner:
                 while proc.poll() is None:
                     if self.stop_event.wait(0.25):
                         proc.terminate()
+                        try:
+                            proc.wait(timeout=3)
+                        except Exception:
+                            proc.kill()
                         return
                 if not self.stop_event.is_set():
-                    self.state = "checking"
+                    with self._lock:
+                        self.state = "checking"
                     self._check_login(portal)
                 return
 
@@ -178,11 +192,13 @@ class AutomationRunner:
                     except PlaywrightError:
                         break  # the user closed the window
                     if self._is_portal_logged_in_url(portal, page.url):
-                        self.state = "checking"
+                        with self._lock:
+                            self.state = "checking"
                         self._verify(page, portal)
                         return
             if not self.stop_event.is_set():
-                self.state = "checking"
+                with self._lock:
+                    self.state = "checking"
                 self._check_login(portal)
 
         self._launch("login", login_and_verify)
@@ -199,8 +215,10 @@ class AutomationRunner:
 
     def note(self, kind: str, text: str) -> None:
         """Add a line to Live activity. Kinds: info, success, skip, error."""
-        self._notes += 1
-        self.activity.append({"id": self._notes, "time": datetime.now().isoformat(timespec="seconds"), "kind": kind, "text": text})
+        with self._lock:
+            self._notes += 1
+            note_id = self._notes
+        self.activity.append({"id": note_id, "time": datetime.now().isoformat(timespec="seconds"), "kind": kind, "text": text})
 
     def _require_idle(self) -> None:
         if self._thread and self._thread.is_alive():
@@ -230,8 +248,9 @@ class AutomationRunner:
             logger.exception("Background task failed: %s", exc)
             self._fail("Something went wrong. Open Automation to see the log.")
         finally:
-            self.stop_event.clear()
-            self.state = "idle"
+            with self._lock:
+                self.stop_event.clear()
+                self.state = "idle"
 
     def _fail(self, message: str) -> None:
         logger.error("%s", message)
@@ -262,9 +281,11 @@ class AutomationRunner:
         portals: list[str] | None = None,
     ) -> None:
         """Do one run and wait for it, for the command line and scheduled runs. `error` says if it failed."""
-        self.message = ""
-        self.error = None
-        self.state = "running"
+        with self._lock:
+            self.stop_event.clear()
+            self.message = ""
+            self.error = None
+            self.state = "running"
         self._guard(lambda: self._run(dry_run, limit=limit, headless=headless, refresh=refresh, portals=portals))
 
     def wait_for_summary(self, seconds: float = 60.0) -> None:
@@ -346,7 +367,12 @@ class AutomationRunner:
     ) -> None:
         selected = portals if portals is not None else _enabled_portals()
         search_cfg = SearchConfig.from_config()
-        resume_text = extract_resume_text(config.RESUME_PATH) or build_candidate_context("")
+        resume_text = extract_resume_text(config.RESUME_PATH)
+        profile_text = build_candidate_context("")
+        if resume_text and profile_text:
+            resume_text = f"{resume_text}\n\n{profile_text}"
+        elif not resume_text:
+            resume_text = profile_text
         match_filter = config.RESUME_MATCH_FILTER_ENABLED
         if match_filter and not resume_text.strip():
             match_filter = False
@@ -360,6 +386,8 @@ class AutomationRunner:
             self._page = page
             remaining_override = limit
             multi = len(selected) > 1
+            attempted = 0
+            portal_errors: list[Exception] = []
             for portal in selected:
                 check_stop()
                 limits = _portal_limits(portal, default_refresh=refresh)
@@ -371,6 +399,7 @@ class AutomationRunner:
                     self.note("info", f"Skipping {portal.capabilities.display_name}: daily limit already reached")
                     continue
 
+                attempted += 1
                 self._blocked_streak = 0
                 before_done = sum(self.counts[s] for s in (*CAP_STATUSES, "dry_run"))
                 try:
@@ -392,21 +421,24 @@ class AutomationRunner:
                     # Isolate portal auth/block failures so remaining enabled portals still complete.
                     if isinstance(exc, SessionExpiredError):
                         self.tracker.set_session(False, platform=pid)
+                    portal_errors.append(exc)
                     logger.warning("Stopping %s leg early: %s", portal.capabilities.display_name, exc)
                     self.note("error", f"{portal.capabilities.display_name}: {exc}")
                     continue
                 except PlaywrightError as exc:
                     if not multi or self.stop_event.is_set():
                         raise
+                    portal_errors.append(exc)
                     logger.warning("Skipping %s after browser tab closed or failed: %s", portal.capabilities.display_name, exc)
                     self.note("error", f"Skipped {portal.capabilities.display_name}: browser tab closed or failed.")
                     try:
                         if getattr(page, "is_closed", lambda: False)() and context is not None:
                             page = context.new_page()
+                            page.set_default_timeout(20_000)
                             self._page = page
                     except Exception:
                         # Entire browser was closed by the user; stop cleanly.
-                        raise exc
+                        raise RuntimeError("Browser window was closed.") from exc
                     continue
 
                 used_here = sum(self.counts[s] for s in (*CAP_STATUSES, "dry_run")) - before_done
@@ -414,6 +446,12 @@ class AutomationRunner:
                     remaining_override = max(0, remaining_override - used_here)
                     if remaining_override <= 0:
                         break
+
+            # Surface total multi-portal failure instead of reporting a silent success / exit code 0.
+            if attempted and len(portal_errors) == attempted:
+                if all(isinstance(err, SessionExpiredError) for err in portal_errors):
+                    raise SessionExpiredError("All enabled portals need you to log in again.")
+                raise portal_errors[0]
 
     def _run_portal(
         self,
@@ -446,23 +484,30 @@ class AutomationRunner:
         new: list[JobListing] = []
         excluded_companies = [c.strip().lower() for c in getattr(config, "EXCLUDED_COMPANIES", []) if c.strip()]
         excluded_words = [w.strip().lower() for w in getattr(config, "EXCLUDED_TITLE_WORDS", []) if w.strip()]
+        def _matches_term(term: str, text: str) -> bool:
+            if not term or not text:
+                return False
+            # Word-boundary matching for short/single terms prevents 'intern' matching 'Internal Tools'.
+            pattern = r"(?<!\w)" + re.escape(term) + r"(?!\w)"
+            return bool(re.search(pattern, text))
+
         for job in jobs:
             if self.tracker.already_processed(job.job_id, platform=pid):
                 continue
             comp_low = (job.company or "").lower()
             title_low = (job.title or "").lower()
-            blocked_company = next((c for c in excluded_companies if c in comp_low), None)
+            blocked_company = next((c for c in excluded_companies if _matches_term(c, comp_low)), None)
             if blocked_company is not None:
                 self._finish(job, ApplyOutcome("skipped_filtered", f"Skipped company filter: {blocked_company}"))
                 continue
-            blocked_word = next((w for w in excluded_words if w in title_low), None)
+            blocked_word = next((w for w in excluded_words if _matches_term(w, title_low)), None)
             if blocked_word is not None:
                 self._finish(job, ApplyOutcome("skipped_filtered", f"Skipped title filter: {blocked_word}"))
                 continue
             duplicate = self.tracker.find_cross_portal_duplicate(job.company, job.title, pid)
             if duplicate is not None:
                 other = portal_display_name(record_platform(duplicate))
-                when = str(duplicate.get("timestamp") or "")[:10]
+                when = str(applied_on(duplicate) or duplicate.get("timestamp") or "")[:10]
                 detail = f"Already applied on {other} on {when}" if when else f"Already applied on {other}"
                 self._finish(job, ApplyOutcome("skipped_cross_portal_duplicate", detail))
                 continue
@@ -493,6 +538,12 @@ class AutomationRunner:
                 worked = bool(refresh_profile(page, dry_run=dry_run))
             else:
                 worked = bool(portal.refresh_profile(page, dry_run=dry_run))
+        except PlaywrightError as exc:
+            check_stop()
+            if getattr(page, "is_closed", lambda: False)() or "has been closed" in str(exc).lower():
+                raise
+            logger.warning("%s profile refresh failed: %s", name, exc)
+            worked = False
         except Exception as exc:
             check_stop()  # Stop closes the page, which looks like a page error
             logger.warning("%s profile refresh failed: %s", name, exc)
@@ -601,8 +652,6 @@ class AutomationRunner:
                 break
             if waiting:
                 low, high = delay_range if delay_range is not None else (config.MIN_DELAY_SECONDS, config.MAX_DELAY_SECONDS)
-                if pid == DEFAULT_PORTAL_ID and (config.MIN_DELAY_SECONDS > low or config.MAX_DELAY_SECONDS > high):
-                    low, high = config.MIN_DELAY_SECONDS, config.MAX_DELAY_SECONDS
                 # Waits like human_delay, but pressing Stop ends it at once.
                 self.stop_event.wait(random.uniform(low, high))
             if self.stop_event.is_set():
@@ -688,8 +737,11 @@ class AutomationRunner:
                     for j in jobs
                 )
                 html_body += f"<p><strong>{heading}</strong></p><ul>{items}</ul>"
-        external = [(job.title, job.company, job.url) for job, outcome in processed if outcome == "skipped_external"]
+        external = [(f"[{portal_display_name(job.platform)}] {job.title}", job.company, job.url) for job, outcome in processed if outcome == "skipped_external"]
         plain_skipped, html_skipped = build_skipped_external_sections(external)
-        send_summary_notification(
-            f"Job Assistant run summary: {counts['applied']} applied", body + plain_skipped, html_body=html_body + html_skipped
+        subject = (
+            f"Job Assistant dry run: {counts['dry_run']} ready"
+            if dry_run
+            else f"Job Assistant run summary: {counts['applied']} applied"
         )
+        send_summary_notification(subject, body + plain_skipped, html_body=html_body + html_skipped)

@@ -190,8 +190,11 @@ class Api:
         if not refreshes and self._tracker.get_refresh():
             refreshes = {"naukri": self._tracker.get_refresh()}
         for pid, refresh in refreshes.items():
-            if refresh and not refresh.get("ok"):
-                when = datetime.fromisoformat(refresh["at"])
+            if refresh and not refresh.get("ok") and refresh.get("at"):
+                try:
+                    when = datetime.fromisoformat(str(refresh["at"]))
+                except ValueError:
+                    continue
                 name = portal_display_name(pid)
                 notices.append({"page": "automation", "text": f"Your {name} profile could not be refreshed on {when:%d %b}. You can update your headline on {name} yourself."})
         unconfirmed = sum(r.get("status") == "unconfirmed" and not r.get("stage") for r in records)
@@ -209,7 +212,10 @@ class Api:
         now = datetime.now()
         for r in records:
             if r.get("stage") == "interview" and r.get("interview_at"):
-                when = datetime.fromisoformat(r["interview_at"])
+                try:
+                    when = datetime.fromisoformat(str(r["interview_at"]))
+                except ValueError:
+                    continue
                 if now <= when <= now + timedelta(days=2):
                     notices.append({"page": "interviews", "text": f"Interview with {r['company']} on {when:%d %b at %H:%M}."})
         return notices
@@ -249,11 +255,17 @@ class Api:
 
     @_bridge
     def open_login(self, portal_id: str = "naukri") -> None:
-        self._runner.open_login(portal_id or "naukri")
+        try:
+            self._runner.open_login(portal_id or "naukri")
+        except KeyError as exc:
+            raise ValueError(str(exc)) from exc
 
     @_bridge
     def check_login(self, portal_id: str = "naukri") -> None:
-        self._runner.check_login(portal_id or "naukri")
+        try:
+            self._runner.check_login(portal_id or "naukri")
+        except KeyError as exc:
+            raise ValueError(str(exc)) from exc
 
     # ── Jobs ──────────────────────────────────────────────────────────────────
     @_bridge
@@ -338,7 +350,7 @@ class Api:
         if not jobs:
             raise ValueError("There are no jobs in this list to export.")
         chosen = self._window.create_file_dialog(
-            webview.FileDialog.SAVE, save_filename=f"naukri_jobs_{self._tracker.today_key()}.csv", file_types=("CSV file (*.csv)",)
+            webview.FileDialog.SAVE, save_filename=f"job_assistant_jobs_{self._tracker.today_key()}.csv", file_types=("CSV file (*.csv)",)
         )
         if not chosen:
             return None
@@ -363,9 +375,10 @@ class Api:
                 set_daily_run(merged["schedule_time"] if merged["schedule_enabled"] else None)
             self._cfg = merged
             stored = config.save_user_config(self._cfg)
+            self._settings_damaged = False
         if not stored:
             raise RuntimeError(f"Saved, but {STORE_NAME} did not accept your key or password. It works until you close the app.")
-        return settings_view(self._cfg)
+        return settings_view(merged)
 
     @_bridge
     def choose_resume(self) -> dict[str, Any] | None:

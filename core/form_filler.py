@@ -7,7 +7,9 @@ import logging
 import re
 from typing import Sequence
 
+from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import Locator, Page
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 import config
 from core.browser import human_delay
@@ -20,22 +22,50 @@ DEFAULT_DISALLOWED_PROMPTS = {
 }
 
 
+def is_page_closed_error(exc: BaseException, page: Page | None = None) -> bool:
+    """Return True when a Playwright exception means the tab/context/browser was closed."""
+    if not isinstance(exc, PlaywrightError):
+        return False
+    if page is not None:
+        try:
+            if page.is_closed():
+                return True
+        except Exception:
+            pass
+    msg = str(exc).lower()
+    return "target page, context or browser has been closed" in msg or "target closed" in msg
+
+
+def wait_visible(locator: Locator, timeout: int = 1_500) -> bool:
+    """Wait up to `timeout` ms for a locator to become visible (unlike deprecated is_visible(timeout=...))."""
+    try:
+        locator.wait_for(state="visible", timeout=timeout)
+        return True
+    except PlaywrightTimeoutError:
+        return False
+    except Exception:
+        return False
+
+
 def safe_click(locator: Locator) -> None:
     """Click an element cleanly using force=True, falling back to native DOM evaluate click."""
     try:
         locator.click(force=True, timeout=1_500)
         return
-    except Exception:
-        pass
+    except Exception as exc:
+        if is_page_closed_error(exc):
+            raise
     try:
         locator.evaluate("el => el.click()")
         return
-    except Exception:
-        pass
+    except Exception as exc:
+        if is_page_closed_error(exc):
+            raise
     try:
         locator.dispatch_event("click")
-    except Exception:
-        pass
+    except Exception as exc:
+        if is_page_closed_error(exc):
+            raise
 
 
 def get_choice_label_element_and_text(container: Locator, inp: Locator) -> tuple[Locator | None, str]:
@@ -92,6 +122,12 @@ def select_single_choice(container: Locator, input_type: str, target_answer: str
         click_el, label_text = get_choice_label_element_and_text(container, inp)
         val = (inp.get_attribute("value") or "").strip().lower()
         if label_text.lower() == norm_target or val == norm_target:
+            if input_type == "checkbox":
+                try:
+                    if inp.is_checked():
+                        return True
+                except Exception:
+                    pass
             if click_el is not None:
                 try:
                     click_el.click()
@@ -138,11 +174,15 @@ def extract_question_from_container(
     # 2. Dropdown <select>
     select_el = container.locator("select:visible").first
     if select_el.count() > 0:
-        options = [
-            (opt.inner_text() or "").strip()
-            for opt in select_el.locator("option").all()
-            if (opt.inner_text() or "").strip() and "select" not in (opt.inner_text() or "").strip().lower()
-        ]
+        options = []
+        for opt in select_el.locator("option").all():
+            txt = (opt.inner_text() or "").strip()
+            low = txt.lower()
+            if not txt:
+                continue
+            if re.fullmatch(r"[-–\s]*(?:please\s+)?select(?:\s+(?:an?\s+option|one))?[-–\s]*", low):
+                continue
+            options.append(txt)
         return QuestionItem(prompt=prompt_text, input_type="select", options=options), select_el
 
     # 3. Checkboxes (including custom-styled hidden checkbox inputs with visible labels)
@@ -206,7 +246,7 @@ def fill_question_answer(container: Locator, question: QuestionItem, target: Loc
                     re.IGNORECASE,
                 )
             ).last
-            if later_btn.count() > 0:
+            if later_btn.count() > 0 and later_btn.is_visible():
                 safe_click(later_btn)
                 logger.info("Clicked 'I'll do it later' / 'Upload later' for resume prompt.")
                 human_delay(1.0, 1.8)
@@ -241,7 +281,7 @@ def close_container_safely(page: Page, container: Locator, close_selectors: Sequ
     for sel in close_selectors:
         btn = container.locator(sel).first
         try:
-            if btn.is_visible(timeout=1_000):
+            if wait_visible(btn, timeout=1_000):
                 safe_click(btn)
                 return
         except Exception:

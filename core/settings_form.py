@@ -110,7 +110,11 @@ def merge_settings(cfg: dict[str, Any], changes: dict[str, Any]) -> dict[str, An
             merged[key] = changes[key] is True
     for key in LISTS:
         if key in changes:
-            merged[key] = list(dict.fromkeys(str(item).strip() for item in changes[key] if str(item).strip()))
+            raw_list = changes[key]
+            if not isinstance(raw_list, list):
+                errors[key] = f"Expected a list for {key.replace('_', ' ')}."
+            else:
+                merged[key] = list(dict.fromkeys(str(item).strip() for item in raw_list if str(item).strip()))
     if "enabled_portals" in changes:
         raw_portals = changes["enabled_portals"]
         if not isinstance(raw_portals, list):
@@ -124,34 +128,51 @@ def merge_settings(cfg: dict[str, Any], changes: dict[str, Any]) -> dict[str, An
                 errors["enabled_portals"] = f"Portal not available yet: {', '.join(invalid)}."
             else:
                 merged["enabled_portals"] = chosen
-    if "portal_settings" in changes and isinstance(changes["portal_settings"], dict):
-        known_ids = {item["id"] for item in list_portal_catalog()}
-        for pid_raw, portal_changes in changes["portal_settings"].items():
-            pid = str(pid_raw).strip().lower()
-            if pid not in known_ids or not isinstance(portal_changes, dict):
-                continue
-            entry = dict(merged["portal_settings"].get(pid) or {})
-            if "daily_cap" in portal_changes:
-                cap_val = _is_whole_number(portal_changes["daily_cap"], 1, 200)
-                if cap_val is None:
-                    errors[f"portal_settings.{pid}.daily_cap"] = f"Daily limit for {pid} must be a whole number from 1 to 200."
-                else:
-                    entry["daily_cap"] = cap_val
-            if "min_delay_seconds" in portal_changes:
-                min_val = _is_whole_number(portal_changes["min_delay_seconds"], 1, 300)
-                if min_val is None:
-                    errors[f"portal_settings.{pid}.min_delay_seconds"] = f"Minimum delay for {pid} must be 1 to 300 seconds."
-                else:
-                    entry["min_delay_seconds"] = min_val
-            if "max_delay_seconds" in portal_changes:
-                max_val = _is_whole_number(portal_changes["max_delay_seconds"], 1, 600)
-                if max_val is None:
-                    errors[f"portal_settings.{pid}.max_delay_seconds"] = f"Maximum delay for {pid} must be 1 to 600 seconds."
-                else:
-                    entry["max_delay_seconds"] = max_val
-            if "enable_profile_refresh" in portal_changes:
-                entry["enable_profile_refresh"] = portal_changes["enable_profile_refresh"] is True
-            merged["portal_settings"][pid] = entry
+    naukri_cap_from_portal = False
+    if "portal_settings" in changes:
+        if not isinstance(changes["portal_settings"], dict):
+            errors["portal_settings"] = "Portal settings must be an object."
+        else:
+            known_ids = {item["id"] for item in list_portal_catalog()}
+            for pid_raw, portal_changes in changes["portal_settings"].items():
+                pid = str(pid_raw).strip().lower()
+                if pid not in known_ids:
+                    errors[f"portal_settings.{pid}"] = f"Unknown portal: {pid}."
+                    continue
+                if not isinstance(portal_changes, dict):
+                    errors[f"portal_settings.{pid}"] = f"Settings for {pid} must be an object."
+                    continue
+                entry = dict(merged["portal_settings"].get(pid) or {})
+                if "daily_cap" in portal_changes:
+                    cap_val = _is_whole_number(portal_changes["daily_cap"], 1, 200)
+                    if cap_val is None:
+                        errors[f"portal_settings.{pid}.daily_cap"] = f"Daily limit for {pid} must be a whole number from 1 to 200."
+                    else:
+                        entry["daily_cap"] = cap_val
+                        if pid == "naukri":
+                            naukri_cap_from_portal = True
+                if "min_delay_seconds" in portal_changes:
+                    min_val = _is_whole_number(portal_changes["min_delay_seconds"], 1, 300)
+                    if min_val is None:
+                        errors[f"portal_settings.{pid}.min_delay_seconds"] = f"Minimum delay for {pid} must be 1 to 300 seconds."
+                    else:
+                        entry["min_delay_seconds"] = min_val
+                if "max_delay_seconds" in portal_changes:
+                    max_val = _is_whole_number(portal_changes["max_delay_seconds"], 1, 600)
+                    if max_val is None:
+                        errors[f"portal_settings.{pid}.max_delay_seconds"] = f"Maximum delay for {pid} must be 1 to 600 seconds."
+                    else:
+                        entry["max_delay_seconds"] = max_val
+                if "min_delay_seconds" in entry and "max_delay_seconds" in entry and entry["max_delay_seconds"] < entry["min_delay_seconds"]:
+                    errors[f"portal_settings.{pid}.max_delay_seconds"] = f"Maximum delay for {pid} must be at least the minimum delay."
+                if "enable_profile_refresh" in portal_changes:
+                    entry["enable_profile_refresh"] = portal_changes["enable_profile_refresh"] is True
+                merged["portal_settings"][pid] = entry
+    # Keep top-level daily_cap and portal_settings.naukri.daily_cap synchronized so either UI control wins cleanly.
+    if naukri_cap_from_portal and "daily_cap" in merged["portal_settings"].get("naukri", {}):
+        merged["daily_cap"] = merged["portal_settings"]["naukri"]["daily_cap"]
+    elif "daily_cap" in changes and "daily_cap" in merged and "naukri" in merged["portal_settings"] and "daily_cap" in merged["portal_settings"]["naukri"]:
+        merged["portal_settings"]["naukri"]["daily_cap"] = merged["daily_cap"]
     for key in (*TEXTS, *SECRET_KEYS):
         if key in changes:
             merged[key] = str(changes[key] or "").strip()
@@ -160,9 +181,23 @@ def merge_settings(cfg: dict[str, Any], changes: dict[str, Any]) -> dict[str, An
         errors["ai_fallback_provider"] = "Choose a supported backup AI provider."
     else:
         merged["ai_fallback_provider"] = provider
-    for key, value in (changes.get("candidate_profile") or {}).items():
-        if key in config.CANDIDATE_PROFILE:
-            merged["candidate_profile"][key] = str(value or "").strip()
+    base_url = str(merged.get("ai_fallback_base_url") or "").strip()
+    if base_url and provider != "none":
+        from urllib.parse import urlsplit
+
+        parsed = urlsplit(base_url)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            errors["ai_fallback_base_url"] = "Enter a valid http:// or https:// base URL."
+        elif parsed.scheme == "http" and parsed.hostname.lower() not in ("localhost", "127.0.0.1", "::1"):
+            errors["ai_fallback_base_url"] = "Use https:// for remote backup AI providers."
+    if "candidate_profile" in changes:
+        raw_profile = changes["candidate_profile"]
+        if not isinstance(raw_profile, dict):
+            errors["candidate_profile"] = "Candidate profile must be an object."
+        else:
+            for key, value in raw_profile.items():
+                if key in config.CANDIDATE_PROFILE:
+                    merged["candidate_profile"][key] = str(value or "").strip()
 
     if not is_time(str(merged.get("schedule_time", "10:00"))):
         errors["schedule_time"] = "Enter the time as hours and minutes, for example 10:00."
