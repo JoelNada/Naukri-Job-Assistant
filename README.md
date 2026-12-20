@@ -33,14 +33,17 @@
       <img src="docs/readme/download-light.svg" alt="Download for Windows" width="320">
     </picture>
   </a>
-  <a href="#install-on-a-chromebook">
+  <a href="https://github.com/JoelNada/Naukri-Job-Assistant/releases/latest/download/naukri-job-assistant_amd64.deb">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="docs/readme/download-chromeos-dark.svg">
-      <img src="docs/readme/download-chromeos-light.svg" alt="Download for ChromeOS" width="320">
+      <img src="docs/readme/download-chromeos-light.svg" alt="Download for Linux" width="320">
     </picture>
   </a>
   <br>
   <sub>
+    <a href="https://github.com/JoelNada/Naukri-Job-Assistant/releases/latest/download/naukri-job-assistant_amd64.deb">Linux x64 (.deb)</a> ·
+    <a href="https://github.com/JoelNada/Naukri-Job-Assistant/releases/latest/download/naukri-job-assistant_arm64.deb">Linux ARM64 (.deb)</a> ·
+    <a href="#install-on-linux--chromeos">Linux install guide</a> ·
     <a href="#install">How to install</a> ·
     <a href="https://github.com/JoelNada/Naukri-Job-Assistant/releases">All versions</a> ·
     <a href="#screenshots">Screenshots</a> ·
@@ -57,12 +60,12 @@
 
 ## <img src="docs/readme/step-1.svg" height="26" align="top"> Install
 
-> **You need:** Windows 10 or 11 with Google Chrome or Microsoft Edge, or a [Chromebook](#install-on-a-chromebook) · a free [Gemini API key](https://aistudio.google.com/apikey)
+> **You need:** Windows 10 or 11 with Google Chrome or Microsoft Edge, or [Linux / ChromeOS](#install-on-linux--chromeos) · a free [Gemini API key](https://aistudio.google.com/apikey)
 
 1. **Download** [`NaukriJobAssistant_Setup.exe`](https://github.com/JoelNada/Naukri-Job-Assistant/releases/latest/download/NaukriJobAssistant_Setup.exe) from the latest release.
 2. **Run it.** The installer needs no admin rights. If Windows shows *"Windows protected your PC"*, click **More info**, then **Run anyway**. This appears because the installer is not code-signed yet.
 3. **Open the app.** In **Settings**, add your resume (`.pdf` or `.docx`), your profile details (or click **Fill from resume**), and your Gemini API key.
-4. **Pick your job portals & sign in.** Under **Dashboard › Search & limits › Job portals**, choose any combination of **Naukri** (on by default), **Foundit**, **Instahyre**, **Cutshort**, and **Indeed**. Click **Log in** next to each enabled portal — the app never sees your passwords.
+4. **Pick your job portal & sign in.** Under **Dashboard › Search & limits › Job portal**, choose one portal at a time: **Naukri** (default), **Foundit**, **Instahyre**, **Cutshort**, or **Indeed**. Click **Log in** — the app never sees your passwords, keeps the login window open, and lets you press **Start automation** directly once signed in.
 5. **Press Start for a dry run.** It searches, filters (skipping cross-portal duplicates and any blocked companies/title words), and scores jobs without applying, so you can check the results first.
 6. **Switch to Live apply** when you are happy. The app asks you to confirm and respects per-portal daily limits.
 
@@ -85,16 +88,20 @@ The app tells you when a new version is out. Installing it over the old one keep
 
 **Run it every day by itself.** On the **Automation** page, switch on **Run every day** and pick a time. It works while the app is closed, as long as the computer is on and you are signed in. It only checks jobs until you choose **Live apply** there.
 
-### Install on a Chromebook
+### Install on Linux / ChromeOS
 
-1. Turn on Linux: **Settings › About ChromeOS › Linux development environment › Set up**. A school or work Chromebook may not allow this.
-2. Open the **Terminal** app, choose **Penguin**, paste this and press Enter. It picks the right file for your Chromebook and also installs the Chromium browser the app uses.
-   ```bash
-   cd ~ && sudo apt update && curl -fLO "https://github.com/JoelNada/Naukri-Job-Assistant/releases/latest/download/naukri-job-assistant_$(dpkg --print-architecture).deb" && sudo apt install -y "./naukri-job-assistant_$(dpkg --print-architecture).deb"
-   ```
-3. Open **Naukri Job Assistant** from your app list, then continue from step 3 above.
+Works on Ubuntu, Debian, Linux Mint, and Chromebooks with Linux enabled.
 
-To update, run the same command again. A daily run works only while Linux is running on the Chromebook.
+- **Direct downloads:** [x64 (`.deb`)](https://github.com/JoelNada/Naukri-Job-Assistant/releases/latest/download/naukri-job-assistant_amd64.deb) · [ARM64 (`.deb`)](https://github.com/JoelNada/Naukri-Job-Assistant/releases/latest/download/naukri-job-assistant_arm64.deb)
+- **Or install with one command** (auto-picks your CPU architecture and installs Chromium dependencies):
+  1. On a Chromebook, turn on Linux first: **Settings › About ChromeOS › Linux development environment › Set up**.
+  2. Open **Terminal** (on a Chromebook, choose **Penguin**), paste this and press Enter:
+     ```bash
+     cd ~ && sudo apt update && curl -fLO "https://github.com/JoelNada/Naukri-Job-Assistant/releases/latest/download/naukri-job-assistant_$(dpkg --print-architecture).deb" && sudo apt install -y "./naukri-job-assistant_$(dpkg --print-architecture).deb"
+     ```
+  3. Open **Naukri Job Assistant** from your app list, then continue from step 3 above.
+
+To update on Linux, click **Update now** in the app when notified, or run the same command again. A daily run works only while Linux is running.
 
 <p align="center">
   <picture>

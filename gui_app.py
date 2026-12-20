@@ -145,6 +145,7 @@ class Api:
             "portalQuotas": portal_quotas,
             "setup": self._setup(),
             "update": self._updates.available,
+            "updateProgress": self._updates.get_progress(),
             "revision": self._tracker.revision,
             "preparing": sorted(self._preparing),
         }
@@ -242,6 +243,19 @@ class Api:
         if not self._updates.available:
             raise ValueError("You already have the latest version.")
         webbrowser.open(self._updates.available["url"])
+
+    @_bridge
+    def install_update(self) -> str:
+        def close_window() -> None:
+            try:
+                self._window.destroy()
+            except Exception:
+                pass
+
+        outcome = self._updates.start_install(on_windows_launch=close_window)
+        if outcome == "fallback_browser" and self._updates.available:
+            webbrowser.open(self._updates.available["url"])
+        return outcome
 
     # ── Automation ────────────────────────────────────────────────────────────
     @_bridge

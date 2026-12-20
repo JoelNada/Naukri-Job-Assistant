@@ -194,7 +194,12 @@ jobs:
         with:
           path: files
           merge-multiple: true
+      - name: Generate SHA-256 checksums
+        working-directory: files
+        run: |
+          sha256sum NaukriJobAssistant_Setup.exe naukri-job-assistant_amd64.deb naukri-job-assistant_arm64.deb > SHA256SUMS.txt
+          cat SHA256SUMS.txt
       - name: Publish the files the download buttons point to
         run: |
           gh release create "$TAG" --verify-tag --title "Naukri Job Assistant ${TAG#v}" --generate-notes \
-            files/NaukriJobAssistant_Setup.exe files/naukri-job-assistant_amd64.deb files/naukri-job-assistant_arm64.deb
+            files/NaukriJobAssistant_Setup.exe files/naukri-job-assistant_amd64.deb files/naukri-job-assistant_arm64.deb files/SHA256SUMS.txt

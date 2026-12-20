@@ -86,7 +86,8 @@ export interface Status {
     refreshes?: Record<string, RefreshInfo>;
     resume: string | null;
   };
-  update: { version: string; notes: string[] } | null;
+  update: { version: string; notes: string[]; canInstall?: boolean } | null;
+  updateProgress?: { state: "idle" | "downloading" | "verifying" | "ready" | "installing" | "error"; percent: number; message: string };
   revision: number;
   /** Jobs whose interview preparation is being made now. */
   preparing: string[];
@@ -208,6 +209,7 @@ export const api = {
   markVersionSeen: () => call<null>("mark_version_seen"),
   checkForUpdates: () => call<string>("check_for_updates"),
   openUpdate: () => call<null>("open_update"),
+  installUpdate: () => call<string>("install_update"),
   log: () => call<string[]>("get_log"),
   startRun: (dryRun: boolean, portals?: string[]) => call<null>("start_run", dryRun, portals ?? null),
   stopRun: () => call<null>("stop_run"),

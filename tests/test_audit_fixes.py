@@ -354,5 +354,85 @@ class TestPortalsTrackerAndRunnerFixes(unittest.TestCase):
             self.assertEqual(inst.run_here.call_args.kwargs["portals"], ["instahyre"])
 
 
+class TestInAppUpdater(unittest.TestCase):
+    def test_parse_checksum_and_verify_sha256(self) -> None:
+        import hashlib
+        from core import updates
+
+        payload = b"fake-installer-bytes"
+        expected = hashlib.sha256(payload).hexdigest()
+        sums = f"{expected}  NaukriJobAssistant_Setup.exe\n{'0' * 64} *naukri-job-assistant_amd64.deb\n"
+        self.assertEqual(updates.parse_checksum(sums, "NaukriJobAssistant_Setup.exe"), expected)
+        self.assertEqual(updates.parse_checksum(sums, "naukri-job-assistant_amd64.deb"), "0" * 64)
+        self.assertIsNone(updates.parse_checksum(sums, "missing.exe"))
+
+        with tempfile.TemporaryDirectory() as folder:
+            f = Path(folder) / "setup.exe"
+            f.write_bytes(payload)
+            self.assertTrue(updates.verify_file_sha256(f, expected))
+            self.assertFalse(updates.verify_file_sha256(f, "f" * 64))
+
+    def test_download_and_install_verifies_checksum_and_handles_fallback(self) -> None:
+        import hashlib
+        from core import updates
+
+        checker = updates.UpdateChecker()
+        name = updates.installer_name()
+        checker.available = {"version": "99.0.0", "notes": [], "url": f"{updates.RELEASES_URL}download/v99.0.0/{name}", "checksum_url": None, "canInstall": False}
+        self.assertEqual(checker.start_install(), "fallback_browser")
+
+        good_bytes = b"verified-setup-binary"
+        good_sha = hashlib.sha256(good_bytes).hexdigest()
+        sums_reply = MagicMock(text=f"{good_sha}  {name}\n")
+        sums_reply.raise_for_status = MagicMock()
+
+        def make_stream(data: bytes) -> MagicMock:
+            resp = MagicMock()
+            resp.headers = {"Content-Length": str(len(data))}
+            resp.raise_for_status = MagicMock()
+            resp.iter_content.return_value = [data]
+            resp.__enter__.return_value = resp
+            resp.__exit__.return_value = False
+            return resp
+
+        with tempfile.TemporaryDirectory() as folder:
+            # Mismatch must fail and never launch Popen
+            with (
+                patch.object(updates.tempfile, "gettempdir", return_value=folder),
+                patch.object(updates.requests, "get", side_effect=[sums_reply, make_stream(b"tampered")]),
+                patch.object(updates.subprocess, "Popen") as popen_mock,
+            ):
+                checker._download_and_install(
+                    f"{updates.RELEASES_URL}download/v99.0.0/{name}",
+                    f"{updates.RELEASES_URL}download/v99.0.0/SHA256SUMS.txt",
+                    name,
+                    lambda: None,
+                )
+            self.assertEqual(checker.get_progress()["state"], "error")
+            self.assertIn("checksum", checker.get_progress()["message"].lower())
+            popen_mock.assert_not_called()
+
+            # Valid checksum on Windows launches Inno Setup silently with /relaunch=1 and calls close callback
+            closed = []
+            with (
+                patch.object(updates.tempfile, "gettempdir", return_value=folder),
+                patch.object(updates.sys, "platform", "win32"),
+                patch.object(updates.time, "sleep", lambda _s: None),
+                patch.object(updates.requests, "get", side_effect=[sums_reply, make_stream(good_bytes)]),
+                patch.object(updates.subprocess, "Popen") as popen_mock,
+            ):
+                checker._download_and_install(
+                    f"{updates.RELEASES_URL}download/v99.0.0/{name}",
+                    f"{updates.RELEASES_URL}download/v99.0.0/SHA256SUMS.txt",
+                    name,
+                    lambda: closed.append(True),
+                )
+            self.assertEqual(checker.get_progress()["state"], "installing")
+            self.assertEqual(closed, [True])
+            args = popen_mock.call_args.args[0]
+            self.assertIn("/SILENT", args)
+            self.assertIn("/relaunch=1", args)
+
+
 if __name__ == "__main__":
     unittest.main()

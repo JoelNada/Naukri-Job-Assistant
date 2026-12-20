@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="360" height="72" viewBox="0 0 360 72">
-<title>Download for ChromeOS</title>
+<title>Download for Linux</title>
 <rect x="1" y="1" width="358" height="70" rx="22" fill="#f2b134" stroke="#f2b134" stroke-opacity="0.25" stroke-width="2"/>
 <g transform="translate(26 20)" fill="none" stroke="#0a4639" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
   <path d="M16 3v20M8 15l8 8 8-8M4 29h24"/>
 </g>
-<text x="72" y="34" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="800" fill="#0a4639">Download for ChromeOS</text>
-<text x="72" y="54" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="600" fill="#7a4b00">Free · Intel, AMD and ARM Chromebooks</text>
+<text x="72" y="34" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="800" fill="#0a4639">Download for Linux</text>
+<text x="72" y="54" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="600" fill="#7a4b00">Free · Ubuntu, Debian &amp; ChromeOS (x64 / ARM)</text>
 </svg>

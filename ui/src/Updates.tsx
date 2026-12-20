@@ -9,19 +9,57 @@ export function UpdateCard() {
   const { status, act, tourSince, info } = useStore();
   const [later, setLater] = useState("");
   const update = status.update;
+  const progress = status.updateProgress;
+  const busy = progress?.state === "downloading" || progress?.state === "verifying" || progress?.state === "installing";
   if (!update || update.version === later || tourSince) return null;
+  const canInstall = Boolean(update.canInstall);
   return (
     <section aria-label="Update available" role="status" className="pop-in fixed right-3 bottom-5 z-10 w-88 max-w-[calc(100vw-1.5rem)] sm:right-5 rounded-xl border border-line bg-surface p-4 shadow-xl">
       <div className="flex items-start gap-3">
         <Download aria-hidden className="mt-0.5 size-5 shrink-0 text-brand" strokeWidth={1.75} />
         <h2 className="flex-1 text-lg leading-tight font-semibold">Version {update.version} is ready</h2>
-        <button type="button" aria-label="Close update notice" onClick={() => setLater(update.version)} className="-m-1 rounded p-1 text-soft hover:text-ink"><X aria-hidden className="size-4" /></button>
+        <button type="button" aria-label="Close update notice" disabled={busy} onClick={() => setLater(update.version)} className="-m-1 rounded p-1 text-soft hover:text-ink disabled:opacity-40"><X aria-hidden className="size-4" /></button>
       </div>
       {update.notes.length > 0 && <ul className="mt-2 list-disc space-y-1 pl-12 marker:text-soft">{update.notes.map((note, i) => <li key={i} className="break-words">{note}</li>)}</ul>}
-      <p className="mt-2 pl-8 text-soft">The download opens in your browser. {info.windows ? "Run the file to update." : "Install it the same way as the first time."} Your settings and job history stay.</p>
-      <div className="mt-3 flex justify-end gap-2.5">
-        <button type="button" className="btn" onClick={() => setLater(update.version)}>Later</button>
-        <button type="button" className="btn btn-primary" onClick={() => void act(api.openUpdate).then((worked) => worked && setLater(update.version))}>Download update</button>
+      <p className="mt-2 pl-8 text-soft">
+        {canInstall
+          ? info.windows
+            ? "Downloads, verifies, installs, and restarts automatically. Your settings and job history stay."
+            : "Downloads and verifies the Linux package for this computer. Your settings and job history stay."
+          : `The download opens in your browser. ${info.windows ? "Run the file to update." : "Install it the same way as the first time."} Your settings and job history stay.`}
+      </p>
+      {progress && progress.state !== "idle" && (
+        <div className="mt-2.5 pl-8">
+          <div className="h-2 overflow-hidden rounded-sm bg-paper">
+            <div
+              className={`h-2 rounded-sm transition-[width] duration-300 ${progress.state === "error" ? "bg-brick" : "bg-brand"}`}
+              style={{ width: `${progress.state === "error" ? 100 : Math.max(5, progress.percent)}%` }}
+            />
+          </div>
+          {progress.message && <p className={`mt-1 text-sm break-words ${progress.state === "error" ? "text-brick" : "text-soft"}`}>{progress.message}</p>}
+        </div>
+      )}
+      <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+        {canInstall && (
+          <button type="button" className="mr-auto text-sm text-soft underline underline-offset-2 hover:text-ink" onClick={() => void act(api.openUpdate)}>
+            Browser
+          </button>
+        )}
+        <button type="button" className="btn" disabled={busy} onClick={() => setLater(update.version)}>Later</button>
+        {canInstall ? (
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={busy}
+            onClick={() => void act(api.installUpdate)}
+          >
+            {busy ? "Updating..." : progress?.state === "error" ? "Retry update" : "Update now"}
+          </button>
+        ) : (
+          <button type="button" className="btn btn-primary" onClick={() => void act(api.openUpdate).then((worked) => worked && setLater(update.version))}>
+            Download update
+          </button>
+        )}
       </div>
     </section>
   );
