@@ -2,9 +2,13 @@ import {
   Bookmark, Calendar, CalendarCheck, ChevronRight, CircleCheck, CircleX, FileText, Globe, Hourglass, Layers, List, Play, Plus, Radio,
   Send, Sparkles, Square, TrendingUp, Trophy, UserRound, Zap, type LucideIcon,
 } from "lucide-react";
-import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { LinkButton } from "@/components/base/buttons/link-button";
+import { ProgressTrack } from "@/components/base/progress/progress";
+import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control";
 import { api, type Activity, type Kpi, type Settings, type Stage, type Status } from "./api";
 import { ActivityChart, ClassicCard as Card, CompanyMark, Dialog, Empty, Field, JobTable, RangePicker, STAGES, Switch, Tag } from "./components";
+import { Button, Choice, TextInput } from "./kit";
 import { clock, dayAndTime, duration, greeting, plural, shortDate, todayLabel } from "./format";
 import { SearchLimits } from "./SearchLimits";
 import { useStore } from "./store";
@@ -198,7 +202,6 @@ function SetupStatus() {
   const [confirmPortal, setConfirmPortal] = useState<{ id: string; name: string } | null>(null);
   const { session, sessions, browser, gemini, resume } = status.setup;
   const busy = status.state !== "idle";
-  const small = "btn h-7 px-2.5 text-sm";
   const enabled = settings.enabled_portals?.length ? settings.enabled_portals : ["naukri"];
   const catalogById = new Map((settings.portal_catalog ?? []).map((p) => [p.id, p]));
   const sessionText = (info: { logged_in?: boolean; checked_at?: string }) =>
@@ -231,32 +234,32 @@ function SetupStatus() {
                 : isReady ? (
                   <div className="flex items-center gap-1.5">
                     <Tag tone="bg-brand-tint text-brand-deep">Ready</Tag>
-                    <button
-                      type="button"
+                    <Button
+                      variant="secondary"
+                      size="small"
                       title={settings.dry_run ? `Dry run on ${name} only` : `Live apply on ${name} only`}
-                      className={small}
                       onClick={() => (settings.dry_run ? void runOne(pid, true) : setConfirmPortal({ id: pid, name }))}
                     >
                       Run
-                    </button>
+                    </Button>
                   </div>
                 )
-                : <button className={small} onClick={() => void act(() => api.openLogin(pid))}>{expired ? "Log in again" : "Log in"}</button>
+                : <Button variant="secondary" size="small" onClick={() => void act(() => api.openLogin(pid))}>{expired ? "Log in again" : "Log in"}</Button>
               }
             />
           );
         })}
         <SetupRow icon={Globe} name="Browser" detail={browser ?? "Install Google Chrome or Edge"} ready={!!browser} action={<Tag tone="bg-brick-tint text-brick">Missing</Tag>} />
-        <SetupRow icon={Sparkles} name="Gemini AI" detail={gemini ? "API key saved" : "Needed to answer questions"} ready={gemini} action={<button className={small} onClick={() => go("settings")}>Add key</button>} />
-        <SetupRow icon={FileText} name="Resume" detail={resume ?? "No file chosen"} ready={!!resume} action={<button className={small} onClick={() => go("settings")}>Choose</button>} />
+        <SetupRow icon={Sparkles} name="Gemini AI" detail={gemini ? "API key saved" : "Needed to answer questions"} ready={gemini} action={<Button variant="secondary" size="small" onClick={() => go("settings")}>Add key</Button>} />
+        <SetupRow icon={FileText} name="Resume" detail={resume ?? "No file chosen"} ready={!!resume} action={<Button variant="secondary" size="small" onClick={() => go("settings")}>Choose</Button>} />
       </ul>
       {confirmPortal && (
         <Dialog title={`Submit real applications on ${confirmPortal.name}?`} onClose={() => setConfirmPortal(null)}>
           {(close) => <>
             <p>This run will only run on <strong>{confirmPortal.name}</strong> and send real applications up to its daily limit. They cannot be taken back from here.</p>
             <div className="mt-5 flex justify-end gap-2.5">
-              <button className="btn" onClick={close}>Cancel</button>
-              <button className="btn btn-primary" onClick={() => { const id = confirmPortal.id; close(); void runOne(id, false); }}>Start on {confirmPortal.name}</button>
+              <Button variant="secondary" onClick={close}>Cancel</Button>
+              <Button variant="primary" onClick={() => { const id = confirmPortal.id; close(); void runOne(id, false); }}>Start on {confirmPortal.name}</Button>
             </div>
           </>}
         </Dialog>
@@ -306,7 +309,7 @@ function LastRun() {
           </div>
         ))}
       </dl>
-      <button className="btn mt-auto w-full" onClick={() => go("automation")}><List aria-hidden className="size-4" />View run history</button>
+      <Button variant="secondary" leadingIcon={List} onClick={() => go("automation")} className="mt-auto w-full">View run history</Button>
     </Card>
   );
 }
@@ -334,7 +337,7 @@ function UpcomingInterviews() {
               </div>
             </li>
           ))}
-          {upcoming.length > 3 && <li className="pt-1"><button className="link" onClick={() => go("interviews")}>View all {upcoming.length}</button></li>}
+          {upcoming.length > 3 && <li className="pt-1"><LinkButton onClick={() => go("interviews")}>View all {upcoming.length}</LinkButton></li>}
         </ul>
       ) : (
         <Empty>Nothing scheduled. When a recruiter calls, open a job's menu and choose Schedule interview.</Empty>
@@ -354,8 +357,8 @@ function RecentApplications() {
       note="Your latest job applications"
       action={
         <div className="flex items-center gap-4">
-          <button className="btn btn-primary" onClick={() => setAdding(true)}><Plus aria-hidden className="size-4" />Add application</button>
-          <button className="link" onClick={() => showApplications({})}>View all</button>
+          <Button variant="primary" leadingIcon={Plus} onClick={() => setAdding(true)}>Add application</Button>
+          <LinkButton onClick={() => showApplications({})}>View all</LinkButton>
         </div>
       }
     >
@@ -379,20 +382,18 @@ export function AddApplication({ onClose }: { onClose: () => void }) {
           if (await act(() => api.addApplication(job), "Application added")) close();
         }}
       >
-        <Field label="Job title">{(p) => <input {...p} name="title" required className="field" />}</Field>
-        <Field label="Company">{(p) => <input {...p} name="company" required className="field" />}</Field>
-        <Field label="Link (optional)">{(p) => <input {...p} name="url" type="url" placeholder="https://" className="field" />}</Field>
+        <Field label="Job title">{(p) => <TextInput {...p} name="title" required />}</Field>
+        <Field label="Company">{(p) => <TextInput {...p} name="company" required />}</Field>
+        <Field label="Link (optional)">{(p) => <TextInput {...p} name="url" type="url" placeholder="https://" />}</Field>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Stage">
             {(p) => (
-              <select {...p} name="stage" defaultValue="applied" className="field">
-                {Object.entries(STAGES).map(([id, { label }]) => <option key={id} value={id}>{label}</option>)}
-              </select>
+              <Choice {...p} name="stage" defaultValue="applied" options={Object.entries(STAGES).map(([value, { label }]) => ({ value, label }))} />
             )}
           </Field>
-          <Field label="Date">{(p) => <input {...p} name="day" type="date" required max={today} defaultValue={today} className="field" />}</Field>
+          <Field label="Date">{(p) => <TextInput {...p} name="day" type="date" required max={today} defaultValue={today} />}</Field>
         </div>
-        <div className="flex justify-end pt-2"><button className="btn btn-primary">Add application</button></div>
+        <div className="flex justify-end pt-2"><Button variant="primary" type="submit">Add application</Button></div>
       </form>}
     </Dialog>
   );
@@ -402,6 +403,9 @@ function refreshHint({ ok, last_success }: Status["setup"]["refresh"]) {
   if (ok === false) return "The last refresh failed";
   return last_success ? `Last refreshed ${dayAndTime(last_success)}` : "Re-saves your headline on live runs";
 }
+
+/** BoardUI's segmented control on the dark panel: a faint track and a marigold thumb. */
+const ON_PANEL = { "--color-segmented-control-background": "rgb(255 255 255 / 0.08)", "--color-segmented-control-selected-background": "#f2b134" } as CSSProperties;
 
 const STATES = { idle: "Idle", running: "Running", stopping: "Stopping", login: "Waiting for login", checking: "Checking login" };
 
@@ -464,7 +468,8 @@ export function AutomationControl() {
     await act(() => api.startRun(dryRun, enabled));
   };
   const selectedNames = enabled.map((pid) => catalogById.get(pid)?.name ?? pid).join(", ");
-  const outline = "press inline-flex h-9 items-center justify-center gap-2 rounded-md border border-white/35 font-medium hover:border-white disabled:opacity-45 disabled:hover:border-white/35";
+  // BoardUI's secondary button, outlined in white on the dark panel.
+  const outline = "border border-white/35 bg-transparent text-white shadow-none hover:border-white hover:bg-white/10 active:bg-white/15 disabled:border-white/35 disabled:bg-transparent disabled:text-white/50";
 
   return (
     <section aria-labelledby="automation-control" data-rise data-tour="automation" className="on-dark rounded-xl bg-brand-deep p-4 text-white">
@@ -476,12 +481,18 @@ export function AutomationControl() {
         </span>
       </header>
 
-      <button disabled={!canStart} onClick={() => (settings.dry_run ? void start(true) : setConfirming(true))} className="press mb-2.5 flex h-11 w-full items-center justify-center gap-2 rounded-md bg-marigold text-base font-semibold text-ink hover:bg-[#ffc24d] disabled:opacity-50 disabled:hover:bg-marigold">
-        <Play aria-hidden className="size-5" />Start automation
-      </button>
+      <Button
+        variant="primary"
+        leadingIcon={Play}
+        disabled={!canStart}
+        onClick={() => (settings.dry_run ? void start(true) : setConfirming(true))}
+        className="mb-2.5 h-11 w-full bg-none bg-marigold text-base font-semibold text-ink hover:bg-[#ffc24d] disabled:bg-marigold disabled:text-ink disabled:opacity-50"
+      >
+        Start automation
+      </Button>
       <div className="mb-3 grid grid-cols-2 gap-2.5">
-        <button disabled={!canStart} onClick={() => void start(true)} className={outline}><Layers aria-hidden className="size-4" />Dry run</button>
-        <button disabled={status.state !== "running" && status.state !== "login"} onClick={() => void act(api.stopRun)} className={outline}><Square aria-hidden className="size-4" />Stop</button>
+        <Button variant="secondary" leadingIcon={Layers} disabled={!canStart} onClick={() => void start(true)} className={outline}>Dry run</Button>
+        <Button variant="secondary" leadingIcon={Square} disabled={status.state !== "running" && status.state !== "login"} onClick={() => void act(api.stopRun)} className={outline}>Stop</Button>
       </div>
       {status.message && <p role="alert" className="mb-3 rounded-md bg-white px-3 py-2 text-brick">{status.message}</p>}
 
@@ -490,40 +501,45 @@ export function AutomationControl() {
           <div className="mb-2 flex items-center justify-between gap-2">
             <span className="text-sm font-medium">Run for website</span>
           </div>
-          <div role="radiogroup" aria-label="Select website to run" className="flex flex-wrap gap-1.5">
+          <SegmentedControl
+            aria-label="Select website to run"
+            selectedKeys={[selectedPortal]}
+            isDisabled={!idle}
+            onSelectionChange={(keys) => {
+              const [key] = [...keys];
+              if (key) togglePortal(String(key));
+            }}
+            style={ON_PANEL}
+            className="flex-wrap"
+          >
             {catalog.map((portal) => {
-              const active = selectedPortal === portal.id;
               const logged = isLoggedIn(portal.id);
               return (
-                <button
+                <SegmentedControlItem
                   key={portal.id}
-                  type="button"
-                  role="radio"
-                  disabled={!idle}
-                  aria-checked={active}
-                  title={logged ? `${portal.name}: logged in` : `${portal.name}: not logged in yet`}
-                  onClick={() => togglePortal(portal.id)}
-                  className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs font-medium transition-colors disabled:opacity-50 ${
-                    active
-                      ? "border-marigold bg-marigold text-ink"
-                      : "border-white/25 bg-white/8 text-white/80 hover:border-white/60 hover:text-white"
-                  }`}
+                  id={portal.id}
+                  aria-label={logged ? `${portal.name}, logged in` : `${portal.name}, not logged in yet`}
+                  className="gap-1.5 px-2 text-xs text-white/80 hover:text-white data-[selected]:text-ink"
                 >
-                  <span aria-hidden className={`size-1.5 rounded-full ${logged ? (active ? "bg-brand-deep" : "bg-marigold") : "bg-current opacity-35"}`} />
-                  <span>{portal.name}</span>
-                </button>
+                  <span aria-hidden className={`size-1.5 rounded-full ${logged ? "bg-marigold in-data-[selected]:bg-brand-deep" : "bg-current opacity-35"}`} />
+                  {portal.name}
+                </SegmentedControlItem>
               );
             })}
-          </div>
+          </SegmentedControl>
         </div>
       )}
 
       <div className="mb-3 flex items-center justify-between gap-3 border-b border-white/20 pb-3">
-        <label htmlFor="mode" className="font-medium">Mode</label>
-        <select id="mode" disabled={!idle} value={settings.dry_run ? "dry" : "live"} onChange={(e) => change({ dry_run: e.target.value === "dry" })} className="h-9 rounded-md border border-white/35 bg-brand-deep px-2.5 font-medium disabled:opacity-60">
-          <option value="live">Live apply</option>
-          <option value="dry">Dry run</option>
-        </select>
+        <span id="mode-label" className="font-medium">Mode</span>
+        <Choice
+          aria-labelledby="mode-label"
+          disabled={!idle}
+          value={settings.dry_run ? "dry" : "live"}
+          onChange={(mode) => change({ dry_run: mode === "dry" })}
+          options={[{ value: "live", label: "Live apply" }, { value: "dry", label: "Dry run" }]}
+          triggerClassName="border-white/35 bg-brand-deep text-white shadow-none hover:bg-brand hover:border-white [&_svg]:text-white/80"
+        />
       </div>
       <div className="space-y-3">
         <Switch inverse label="Dry run" hint="Checks jobs without applying" disabled={!idle} checked={settings.dry_run} onChange={(dry_run) => change({ dry_run })} />
@@ -533,8 +549,8 @@ export function AutomationControl() {
 
       <div className="mt-3 border-t border-white/20 pt-3">
         <div className="mb-1.5 flex items-baseline justify-between"><span className="font-medium">Daily quota</span><span className="text-lg font-semibold">{used} / {cap}</span></div>
-        <div role="progressbar" aria-label="Daily quota used" aria-valuemin={0} aria-valuemax={cap} aria-valuenow={Math.min(used, cap)} className="h-2 rounded-sm bg-white/20">
-          <div className="h-2 rounded-sm bg-marigold transition-[width] duration-500 ease-natural" style={{ width: `${cap > 0 ? Math.min(100, (used / cap) * 100) : 0}%` }} />
+        <div role="progressbar" aria-label="Daily quota used" aria-valuemin={0} aria-valuemax={cap} aria-valuenow={Math.min(used, cap)}>
+          <ProgressTrack percentage={cap > 0 ? (used / cap) * 100 : 0} className="bg-white/20 text-marigold" />
         </div>
         <div className="mt-2.5 space-y-1.5">
           {enabled.map((pid) => {
@@ -545,7 +561,7 @@ export function AutomationControl() {
                 <span className="truncate font-medium">{label} limit</span>
                 <div className="flex items-center gap-1.5">
                   <span className="text-white/70">{pUsed} /</span>
-                  <input
+                  <TextInput
                     aria-label={`${label} daily apply limit`}
                     inputMode="numeric"
                     disabled={!idle}
@@ -553,7 +569,9 @@ export function AutomationControl() {
                     onChange={(e) => setPortalCaps({ ...portalCaps, [pid]: e.target.value })}
                     onBlur={() => savePortalCap(pid)}
                     onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
-                    className="h-6 w-12 rounded border border-white/30 bg-white/10 px-1.5 text-center font-medium text-white focus:border-marigold focus:outline-none disabled:opacity-50"
+                    size="small"
+                    fieldClassName="h-7 w-14 bg-white/10 p-1 ring-white/30 data-[focus-within]:ring-marigold"
+                    className="text-center font-medium text-white"
                   />
                 </div>
               </div>
@@ -567,8 +585,8 @@ export function AutomationControl() {
           {(close) => <>
           <p>This run can send up to {plural(left, "application")} on <strong>{selectedNames}</strong> today. They cannot be taken back from here.</p>
           <div className="mt-5 flex justify-end gap-2.5">
-            <button className="btn" onClick={close}>Cancel</button>
-            <button className="btn btn-primary" onClick={() => { close(); void start(false); }}>Start applying</button>
+            <Button variant="secondary" onClick={close}>Cancel</Button>
+            <Button variant="primary" onClick={() => { close(); void start(false); }}>Start applying</Button>
           </div>
           </>}
         </Dialog>
@@ -583,7 +601,7 @@ function LiveActivity() {
   const { status, go } = useStore();
   const latest = status.activity.slice(-30).reverse();
   return (
-    <Card icon={Radio} title="Live activity" className="min-h-64 flex-1 basis-0 overflow-hidden" action={<button className="link" onClick={() => go("automation")}>View full log</button>}>
+    <Card icon={Radio} title="Live activity" className="min-h-64 flex-1 basis-0 overflow-hidden" action={<LinkButton onClick={() => go("automation")}>View full log</LinkButton>}>
       {latest.length ? (
         <ol tabIndex={0} aria-label="Latest events, newest first" className="min-h-0 flex-1 overflow-y-auto">
           {latest.map((event) => (

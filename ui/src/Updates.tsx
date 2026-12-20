@@ -1,4 +1,6 @@
-import { Download, X } from "lucide-react";
+import { Download } from "lucide-react";
+import { CloseButton } from "@/components/base/buttons/close-button";
+import { Button } from "./kit";
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { useStore } from "./store";
@@ -18,7 +20,7 @@ export function UpdateCard() {
       <div className="flex items-start gap-3">
         <Download aria-hidden className="mt-0.5 size-5 shrink-0 text-brand" strokeWidth={1.75} />
         <h2 className="flex-1 text-lg leading-tight font-semibold">Version {update.version} is ready</h2>
-        <button type="button" aria-label="Close update notice" disabled={busy} onClick={() => setLater(update.version)} className="-m-1 rounded p-1 text-soft hover:text-ink disabled:opacity-40"><X aria-hidden className="size-4" /></button>
+        <CloseButton size="sm" aria-label="Close update notice" disabled={busy} onClick={() => setLater(update.version)} className="-m-1" />
       </div>
       {update.notes.length > 0 && <ul className="mt-2 list-disc space-y-1 pl-12 marker:text-soft">{update.notes.map((note, i) => <li key={i} className="break-words">{note}</li>)}</ul>}
       <p className="mt-2 pl-8 text-soft">
@@ -45,20 +47,18 @@ export function UpdateCard() {
             Browser
           </button>
         )}
-        <button type="button" className="btn" disabled={busy} onClick={() => setLater(update.version)}>Later</button>
+        <Button variant="secondary" type="button" disabled={busy} onClick={() => setLater(update.version)}>Later</Button>
         {canInstall ? (
-          <button
-            type="button"
-            className="btn btn-primary"
+          <Button variant="primary" type="button"
+           
             disabled={busy}
-            onClick={() => void act(api.installUpdate)}
-          >
+            onClick={() => void act(api.installUpdate)}>
             {busy ? "Updating..." : progress?.state === "error" ? "Retry update" : "Update now"}
-          </button>
+          </Button>
         ) : (
-          <button type="button" className="btn btn-primary" onClick={() => void act(api.openUpdate).then((worked) => worked && setLater(update.version))}>
+          <Button variant="primary" type="button" onClick={() => void act(api.openUpdate).then((worked) => worked && setLater(update.version))}>
             Download update
-          </button>
+          </Button>
         )}
       </div>
     </section>
@@ -165,9 +165,9 @@ function Tour({ releases, go, onEnd }: TourProps) {
         </div>
         <div className="mt-5 flex items-center gap-2.5">
           <span className="flex-1 text-soft">{step && `${at + 1} of ${steps.length}`}</span>
-          {at < steps.length - 1 && <button type="button" className="btn border-transparent" onClick={() => dialog.current!.close()}>Skip</button>}
-          {at > 0 && <button type="button" className="btn" onClick={() => show(at - 1)}>Back</button>}
-          <button ref={next} type="button" className="btn btn-primary" onClick={() => show(at + 1)}>{at < 0 ? "Show me" : at < steps.length - 1 ? "Next" : "Done"}</button>
+          {at < steps.length - 1 && <Button variant="secondary" type="button" onClick={() => dialog.current!.close()} className="border-transparent">Skip</Button>}
+          {at > 0 && <Button variant="secondary" type="button" onClick={() => show(at - 1)}>Back</Button>}
+          <Button variant="primary" ref={next} type="button" onClick={() => show(at + 1)}>{at < 0 ? "Show me" : at < steps.length - 1 ? "Next" : "Done"}</Button>
         </div>
       </div>
     </dialog>

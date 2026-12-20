@@ -408,8 +408,14 @@ class TestInterface(AppTestCase):
         tour = self.page.get_by_role("dialog")
         for step in range(1, 9):
             expect(tour.get_by_text(f"{step} of 8")).to_be_visible()
-            self.page.wait_for_timeout(700)
-            # The highlight must sit on a real section, and the top bar must stay in place.
+            # The highlight must sit on a real section, and the top bar must stay in place. It glides
+            # there, so give it a moment on a busy machine.
+            for _ in range(30):
+                self.page.wait_for_timeout(100)
+                light, card = (self.page.locator(name).bounding_box() for name in (".tour-light", ".tour-card"))
+                if light and light["width"] > 100:
+                    break
+            self.page.wait_for_timeout(400)
             light, card = (self.page.locator(name).bounding_box() for name in (".tour-light", ".tour-card"))
             self.assertGreater(light["width"], 100, step)
             self.assertEqual(self.page.locator("header").first.bounding_box()["y"], 0, step)
@@ -443,13 +449,26 @@ class TestInterface(AppTestCase):
         self.page.get_by_role("button", name="go to dashboard").click()
         expect(self.page.get_by_role("heading", name="Automation control")).to_be_visible()
 
-    def test_sidebar_expands_and_is_remembered(self) -> None:
+    def test_sidebar_opens_on_hover_and_closes_after_a_pick(self) -> None:
         self.open()
-        self.click("Expand sidebar")
-        expect(self.page.get_by_role("button", name="Collapse sidebar")).to_be_visible()
-        self.page.wait_for_timeout(200)
-        self.open()
-        expect(self.page.get_by_role("button", name="Collapse sidebar")).to_be_visible()
+        label = self.page.locator("aside").get_by_text("Applications", exact=True)
+        expect(self.page.get_by_role("button", name="Collapse sidebar")).to_have_count(0)
+        expect(label).to_have_css("opacity", "0")
+        self.page.locator("aside").hover()
+        expect(label).to_have_css("opacity", "1")
+        self.page.locator("aside").get_by_role("button", name="Applications", exact=True).click()
+        # Picking a page closes it even while the pointer is still on it.
+        self.page.wait_for_timeout(400)
+        expect(label).to_have_css("opacity", "0")
+        self.page.locator("aside").get_by_role("button", name="Automation", exact=True).click()
+        self.page.wait_for_timeout(400)
+        expect(label).to_have_css("opacity", "0")
+        self.page.mouse.move(900, 450)
+        expect(label).to_have_css("opacity", "0")
+        # Keyboard users get the labels too.
+        self.page.locator("aside").get_by_role("button", name="Dashboard", exact=True).focus()
+        self.page.keyboard.press("Tab")
+        expect(label).to_have_css("opacity", "1")
 
     def test_live_run_needs_confirmation(self) -> None:
         self.call("save_settings", {"dry_run": False})
@@ -491,6 +510,7 @@ class TestInterface(AppTestCase):
         dialog.get_by_label("Job title").fill("<b>Tester</b>")
         dialog.get_by_label("Company").fill("Globex")
         dialog.get_by_role("button", name="Add application").click()
+        expect(self.page.get_by_text("Application added")).to_be_visible()
         self.page.get_by_role("button", name="Actions for <b>Tester</b> at Globex").click()
         self.click("Schedule interview")
         self.page.get_by_label("Date and time").fill("2035-01-02T10:30")
@@ -517,13 +537,62 @@ class TestInterface(AppTestCase):
             }  # fmt: skip
         tracker.save()
         start = time.monotonic()
-        self.open()
+        # Loading 3000 jobs through the test bridge takes a few seconds: the budget is the 8 s below.
+        self.page.goto(PAGE.as_uri())
+        expect(self.page.get_by_role("heading", level=1)).to_be_visible(timeout=8000)
         self.page.keyboard.press("Control+k")
         self.page.keyboard.type("dev 2999")
         self.page.keyboard.press("Enter")
         expect(self.page.get_by_role("heading", name="1 job", exact=True)).to_be_visible()
         expect(self.page.get_by_role("cell", name="72%")).to_be_visible()
         self.assertLess(time.monotonic() - start, 8)
+
+    def test_dropdown_in_a_dialog_works_by_mouse_and_keyboard(self) -> None:
+        self.open()
+        self.click("Add application")
+        dialog = self.page.get_by_role("dialog")
+        dialog.get_by_label("Job title").fill("Tester")
+        dialog.get_by_label("Company").fill("Globex")
+        stage = dialog.get_by_role("button", name="Stage")
+        stage.click()
+        self.page.get_by_role("option", name="Under review").click()
+        expect(stage).to_contain_text("Under review")
+        expect(dialog).to_be_visible()
+        stage.focus()
+        self.page.keyboard.press("ArrowDown")
+        expect(self.page.get_by_role("listbox")).to_be_focused()
+        self.page.keyboard.press("ArrowDown")
+        self.page.keyboard.press("Enter")
+        expect(stage).to_contain_text("Interview")
+        # Escape closes only the menu, not the dialog.
+        stage.press("ArrowDown")
+        self.page.keyboard.press("Escape")
+        expect(self.page.get_by_role("listbox")).to_have_count(0)
+        expect(dialog).to_be_visible()
+        dialog.get_by_role("button", name="Add application").click()
+        expect(self.page.get_by_text("Application added")).to_be_visible()
+        self.assertEqual(next(j for j in JobTracker().data["jobs"].values() if j.get("title") == "Tester")["stage"], "interview")
+
+    def test_job_table_sorts_pages_and_changes_status_from_its_dropdown(self) -> None:
+        tracker = JobTracker()
+        for i in range(30):
+            tracker.data["jobs"][str(i)] = {
+                "job_id": str(i), "title": f"Dev {i:02d}", "company": "Acme", "url": "https://www.naukri.com/x", "query": "q",
+                "status": "applied", "reason": f"[{50 + i}% Match] ok", "timestamp": "2026-01-02T10:00:00",
+            }  # fmt: skip
+        tracker.save()
+        self.open()
+        self.page.locator("aside").get_by_role("button", name="Applications", exact=True).click()
+        jobs = self.page.get_by_role("table", name="Jobs")
+        expect(self.page.get_by_text("1–25 of 30")).to_be_visible()
+        self.page.get_by_role("button", name="Match").click()
+        expect(jobs.get_by_role("row").nth(1)).to_contain_text("79%")
+        self.click("Next page")
+        expect(self.page.get_by_text("26–30 of 30")).to_be_visible()
+        self.page.get_by_role("button", name="Status of Dev 00 at Acme").click()
+        self.page.get_by_role("option", name="Interview").click()
+        expect(self.page.get_by_text("Moved to Interview")).to_be_visible()
+        self.assertEqual(JobTracker().get_job("0")["stage"], "interview")
 
 
 if __name__ == "__main__":

@@ -1,16 +1,21 @@
-import { Bell, Calendar, ChartNoAxesColumn, CircleAlert, House, Layers, PanelLeftClose, PanelLeftOpen, Search, Settings as Gear, X, Zap, type LucideIcon } from "lucide-react";
-import { Component, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { Bell, Calendar, ChartNoAxesColumn, House, Layers, ListTodo, Search, Settings as Gear, Zap, type LucideIcon } from "lucide-react";
+import { Component, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Avatar } from "@/components/base/avatar/avatar";
+import { CloseButton } from "@/components/base/buttons/close-button";
+import { Dropdown, DropdownItem, DropdownPopover, DropdownTrigger } from "@/components/base/dropdown/dropdown";
+import { Kbd } from "@/components/base/kbd/kbd";
 import { api, type PageId } from "./api";
 import { Dashboard } from "./Dashboard";
 import { riseIn, useHighlight } from "./motion";
 import { Analytics, Applications, Automation, Discover, Interviews } from "./pages";
 import { SettingsPage } from "./SettingsPage";
+import { TextInput } from "./kit";
 import { StoreProvider, useCreateStore, useStore } from "./store";
 import { UpdateCard, WhatsNewTour } from "./Updates";
 
 const NAV: [PageId, string, LucideIcon][] = [
   ["dashboard", "Dashboard", House],
-  ["discover", "Action required", CircleAlert],
+  ["discover", "Action required", ListTodo],
   ["applications", "Applications", Layers],
   ["automation", "Automation", Zap],
   ["interviews", "Interviews", Calendar],
@@ -67,7 +72,7 @@ function Shell() {
         {toast && (
           <div key={toast.text} role={toast.error ? "alert" : undefined} className={`pop-in flex max-w-xl items-center gap-3 rounded-md px-4 py-2.5 text-white shadow-lg ${toast.error ? "bg-brick" : "bg-ink"}`}>
             <span>{toast.text}</span>
-            <button type="button" aria-label="Dismiss" onClick={dismissToast} className="on-dark -m-1 rounded p-1"><X aria-hidden className="size-4" /></button>
+            <CloseButton size="sm" aria-label="Dismiss" onClick={dismissToast} className="on-dark -m-1 text-white hover:bg-white/15 hover:text-white" />
           </div>
         )}
       </div>
@@ -90,14 +95,17 @@ function Logo() {
   );
 }
 
+/**
+ * Narrow by default; it opens over the page while the pointer rests on it or a key moves focus into it,
+ * so there is no button to open or close it.
+ */
 function Sidebar() {
-  const { page, go, settings, setSettings, act } = useStore();
-  const open = settings.sidebar_expanded;
+  const { page, go } = useStore();
+  const [open, setOpen] = useState(false);
+  // After a pick the panel stays shut until the pointer really moves. Opening on movement, not on
+  // entering, matters: the browser re-sends leave and enter when the page changes under a still pointer.
+  const pickedAt = useRef<{ x: number; y: number } | null>(null);
   const { menu, highlight } = useHighlight<HTMLElement>(page);
-  const toggle = () => {
-    setSettings({ ...settings, sidebar_expanded: !open });
-    void act(() => api.saveSettings({ sidebar_expanded: !open }));
-  };
   const row = "relative flex h-11 w-full shrink-0 items-center gap-3 rounded-lg px-3 font-medium whitespace-nowrap";
   const fade = `transition-opacity duration-150 ${open ? "" : "opacity-0"}`;
   const item = (id: PageId, label: string, Icon: LucideIcon) => (
@@ -105,37 +113,41 @@ function Sidebar() {
       key={id}
       type="button"
       aria-label={label}
-      title={open ? undefined : label}
       aria-current={page === id ? "page" : undefined}
-      onClick={() => go(id)}
+      // Picking a page closes the panel, so it never covers the page just opened.
+      onClick={(event) => { go(id); pickedAt.current = { x: event.clientX, y: event.clientY }; setOpen(false); }}
       className={`${row} ${page === id ? "text-white" : "text-soft hover:bg-paper hover:text-ink"}`}
     >
       <Icon aria-hidden className="size-5 shrink-0" strokeWidth={1.75} /><span className={fade}>{label}</span>
     </button>
   );
-  const ToggleIcon = open ? PanelLeftClose : PanelLeftOpen;
   return (
-    <aside className={`flex shrink-0 flex-col gap-1.5 overflow-x-hidden overflow-y-auto border-r border-line bg-surface p-1.5 transition-[width] duration-250 ease-natural sm:p-3 ${open ? "w-14 sm:w-56" : "w-14 sm:w-[4.25rem]"}`}>
-      <button type="button" aria-label="Naukri Job Assistant, go to dashboard" title="Go to dashboard" onClick={() => go("dashboard")} className="press mb-3 size-11 shrink-0 rounded-[10px]">
-        <Logo />
-      </button>
-      <nav ref={menu} aria-label="Sidebar" className="relative flex flex-col gap-1.5">
-        <span ref={highlight} aria-hidden className="highlight rounded-lg bg-brand" />
-        {NAV.map(([id, label, icon]) => item(id, label, icon))}
-        <hr className="my-2 border-line" />
-        {item("settings", "Settings", Gear)}
-      </nav>
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-label={open ? "Collapse sidebar" : "Expand sidebar"}
-        title={open ? undefined : "Expand sidebar"}
-        onClick={toggle}
-        className={`${row} mt-auto text-soft hover:bg-paper hover:text-ink max-sm:hidden`}
+    // The placeholder keeps the page where it is; the panel itself widens over it.
+    <div className="relative z-30 w-14 shrink-0 sm:w-[4.25rem]">
+      <aside
+        onPointerMove={(event) => {
+          const at = pickedAt.current;
+          if (at && Math.hypot(event.clientX - at.x, event.clientY - at.y) < 8) return;
+          pickedAt.current = null;
+          if (!open) setOpen(true);
+        }}
+        onPointerLeave={() => setOpen(false)}
+        // Only keyboard focus opens it: a mouse click leaves focus on the button, which would hold it open.
+        onFocus={(event) => { if (event.target.matches(":focus-visible")) setOpen(true); }}
+        onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}
+        className={`absolute inset-y-0 left-0 flex flex-col gap-1.5 overflow-x-hidden overflow-y-auto border-r border-line bg-surface p-1.5 transition-[width,box-shadow] duration-250 ease-natural sm:p-3 ${open ? "w-56 shadow-xl" : "w-14 sm:w-[4.25rem]"}`}
       >
-        <ToggleIcon aria-hidden className="size-5 shrink-0" strokeWidth={1.75} /><span className={fade}>Collapse</span>
-      </button>
-    </aside>
+        <button type="button" aria-label="Naukri Job Assistant, go to dashboard" title="Go to dashboard" onClick={() => go("dashboard")} className="press mb-3 size-11 shrink-0 rounded-[10px]">
+          <Logo />
+        </button>
+        <nav ref={menu} aria-label="Sidebar" className="relative flex flex-col gap-1.5">
+          <span ref={highlight} aria-hidden className="highlight rounded-lg bg-brand" />
+          {NAV.map(([id, label, icon]) => item(id, label, icon))}
+          <hr className="my-2 border-line" />
+          {item("settings", "Settings", Gear)}
+        </nav>
+      </aside>
+    </div>
   );
 }
 
@@ -169,42 +181,42 @@ function TopBar() {
         }}
         className="relative ml-auto max-w-80 min-w-0 flex-1"
       >
-        <Search aria-hidden className="absolute top-2.5 left-2.5 size-4 text-soft" />
-        <input ref={search} type="text" aria-label="Search jobs and companies" aria-keyshortcuts="Control+K" placeholder="Search jobs, companies" className="field pl-8 @md:pr-14" />
-        <kbd aria-hidden className="pointer-events-none absolute top-2 right-2 hidden rounded @md:block border border-line px-1 font-sans text-xs leading-4 text-soft">Ctrl K</kbd>
+        <TextInput ref={search} type="text" aria-label="Search jobs and companies" aria-keyshortcuts="Control+K" placeholder="Search jobs, companies" leadingIcon={Search} fieldClassName="@md:pr-14" />
+        <Kbd aria-hidden className="pointer-events-none absolute top-2 right-2 hidden @md:inline-flex">Ctrl K</Kbd>
       </form>
       <Notices />
-      <button type="button" aria-label="Your profile" title={name || "Your profile"} onClick={() => go("settings")} className="grid size-9 shrink-0 place-items-center rounded-full bg-ink font-semibold text-white">
-        <span aria-hidden>{(name || "?")[0].toUpperCase()}</span>
+      <button type="button" aria-label="Your profile" title={name || "Your profile"} onClick={() => go("settings")} className="press shrink-0 rounded-full">
+        <Avatar aria-hidden size="lg" initials={(name || "?")[0].toUpperCase()} className="bg-ink text-white" />
       </button>
       </div>
     </header>
   );
 }
 
+/** The bell and what needs attention (BoardUI Dropdown). */
 function Notices() {
   const { data, status, go, act } = useStore();
-  const panel = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
   const count = data.notices.length + (status.update ? 1 : 0);
+  const run = (action: () => void) => () => {
+    setOpen(false);
+    action();
+  };
   return (
-    <>
-      <button type="button" popoverTarget="notices" aria-label={count ? `Notifications, ${count} need attention` : "Notifications"} className="relative shrink-0 rounded-md p-1.5 hover:bg-paper">
+    <Dropdown isOpen={open} onOpenChange={setOpen}>
+      <DropdownTrigger aria-label={count ? `Notifications, ${count} need attention` : "Notifications"} className="relative shrink-0 rounded-md p-1.5 hover:bg-paper">
         <Bell aria-hidden className="size-5" strokeWidth={1.75} />
         {count > 0 && <span aria-hidden className="absolute top-1 right-1 size-2.5 rounded-full border-2 border-surface bg-brick" />}
-      </button>
-      <div ref={panel} id="notices" popover="auto" className="menu origin-top-right fixed inset-auto top-16 right-3 m-0 w-80 max-w-[calc(100vw-1.5rem)] sm:right-5 rounded-lg border border-line bg-surface p-2 text-ink shadow-lg">
-        <p className="px-2 pt-1 pb-2 text-base font-semibold">Needs your attention</p>
-        {status.update && (
-          <button type="button" onClick={() => { panel.current!.hidePopover(); void act(api.openUpdate); }} className="block w-full rounded p-2 text-left hover:bg-paper">Version {status.update.version} is available. Download it.</button>
-        )}
+      </DropdownTrigger>
+      <DropdownPopover aria-label="Needs your attention" placement="bottom end" className="w-80 max-w-[calc(100vw-1.5rem)] text-ink">
+        <p className="px-2 pt-1 pb-1 text-base font-semibold">Needs your attention</p>
+        {status.update && <DropdownItem onSelect={run(() => void act(api.openUpdate))}>Version {status.update.version} is available. Download it.</DropdownItem>}
         {count ? (
-          data.notices.map((notice) => (
-            <button key={notice.text} type="button" onClick={() => { panel.current!.hidePopover(); go(notice.page); }} className="block w-full rounded p-2 text-left hover:bg-paper">{notice.text}</button>
-          ))
+          data.notices.map((notice) => <DropdownItem key={notice.text} onSelect={run(() => go(notice.page))}>{notice.text}</DropdownItem>)
         ) : (
           <p className="px-2 pb-2 text-soft">Nothing right now.</p>
         )}
-      </div>
-    </>
+      </DropdownPopover>
+    </Dropdown>
   );
 }

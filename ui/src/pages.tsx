@@ -1,7 +1,11 @@
 import { Bookmark, Download, ExternalLink, Plus, Sparkles } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, type Job, type Settings } from "./api";
+import type { ColumnDef } from "@tanstack/react-table";
+import { api, type Job, type Run, type Settings } from "./api";
+import { DataTable } from "./DataTable";
 import { ActivityChart, Bars, Card, Dialog, Empty, Field, JobMenu, JobTable, RangePicker, STAGES, STAGE_IDS, StageTag, Switch, Tag } from "./components";
+import { LinkButton } from "@/components/base/buttons/link-button";
+import { Button, Choice, TextInput } from "./kit";
 import { AddApplication, AutomationControl, RUN_LABELS, RUN_TONES, runFigures } from "./Dashboard";
 import { clock, dayAndTime, duration, longDate, plural } from "./format";
 import { useStore } from "./store";
@@ -22,18 +26,26 @@ export function PageHead({ title, note, children }: { title: string; note: strin
 
 const matches = (job: Job, search: string) => `${job.title} ${job.company}`.toLowerCase().includes(search.trim().toLowerCase());
 
-/** Shows a long list a page at a time. Give it a `key` that changes with the filters to start over. */
-function PagedJobs({ jobs, dateLabel }: { jobs: Job[]; dateLabel?: string }) {
-  const [shown, setShown] = useState(PAGE_SIZE);
-  return (
-    <>
-      <JobTable jobs={jobs.slice(0, shown)} dateLabel={dateLabel} />
-      {jobs.length > shown && (
-        <button className="btn mt-3 self-center" onClick={() => setShown(shown + PAGE_SIZE)}>Show more ({jobs.length - shown} left)</button>
-      )}
-    </>
-  );
-}
+const RUN_COLUMNS: ColumnDef<Run, unknown>[] = [
+  { id: "started", header: "Started", accessorFn: (run) => run.started_at, sortDescFirst: true, cell: ({ row }) => <span className="whitespace-nowrap">{dayAndTime(row.original.started_at)}</span> },
+  {
+    id: "took",
+    header: "Took",
+    accessorFn: (run) => (run.finished_at ? Date.parse(run.finished_at) - Date.parse(run.started_at) : 0),
+    cell: ({ row }) => <span className="whitespace-nowrap">{duration(row.original.started_at, row.original.finished_at)}</span>,
+  },
+  { id: "result", header: "Result", accessorFn: (run) => RUN_LABELS[run.status], cell: ({ row }) => <Tag tone={RUN_TONES[row.original.status]}>{RUN_LABELS[row.original.status]}</Tag> },
+  { id: "scanned", header: "Scanned", accessorFn: (run) => run.scanned, sortDescFirst: true },
+  {
+    id: "applied",
+    header: "Applied",
+    accessorFn: (run) => runFigures(run.counts, run.dry_run).done,
+    sortDescFirst: true,
+    cell: ({ row }) => <span className="whitespace-nowrap">{row.original.dry_run ? `Dry run, ${runFigures(row.original.counts, true).done} ready` : runFigures(row.original.counts, false).done}</span>,
+  },
+  { id: "skipped", header: "Skipped", accessorFn: (run) => runFigures(run.counts, run.dry_run).skipped, sortDescFirst: true },
+  { id: "failed", header: "Failed", accessorFn: (run) => runFigures(run.counts, run.dry_run).failed, sortDescFirst: true },
+];
 
 export function Applications() {
   const { data, filter, act } = useStore();
@@ -64,36 +76,38 @@ export function Applications() {
   return (
     <>
       <PageHead title="Applications" note="Everything you have applied to, and where each one stands">
-        <button className="btn" disabled={!jobs.length} onClick={() => void act(() => api.exportCsv(jobs.map((j) => j.id)), (text) => text)}>
-          <Download aria-hidden className="size-4" />Export CSV
-        </button>
-        <button className="btn btn-primary" onClick={() => setAdding(true)}><Plus aria-hidden className="size-4" />Add application</button>
+        <Button variant="secondary" leadingIcon={Download} disabled={!jobs.length} onClick={() => void act(() => api.exportCsv(jobs.map((j) => j.id)), (text) => text)}>Export CSV
+        </Button>
+        <Button variant="primary" leadingIcon={Plus} onClick={() => setAdding(true)}>Add application</Button>
       </PageHead>
       <Card
         title={plural(jobs.length, "job")}
         note={day ? `On ${longDate(day)}` : undefined}
         action={
           <div className="flex max-w-full flex-wrap items-center gap-2.5">
-            {day && <button type="button" className="link" onClick={() => setDay("")}>All days</button>}
-            <input aria-label="Day applied" title="Show one day" type="date" max={new Date().toLocaleDateString("en-CA")} value={day} onChange={(e) => setDay(e.target.value)} className="field w-40" />
-            <input aria-label="Search by title or company" type="search" placeholder="Search title or company" value={search} onChange={(e) => setSearch(e.target.value)} className="field w-60" />
+            {day && <LinkButton onClick={() => setDay("")}>All days</LinkButton>}
+            <TextInput aria-label="Day applied" title="Show one day" type="date" max={new Date().toLocaleDateString("en-CA")} value={day} onChange={(e) => setDay(e.target.value)} fieldClassName="w-40" />
+            <TextInput aria-label="Search by title or company" type="search" placeholder="Search title or company" value={search} onChange={(e) => setSearch(e.target.value)} fieldClassName="w-60" />
             {portals.length > 1 && (
-              <select aria-label="Job portal" value={portal} onChange={(e) => setPortal(e.target.value)} className="field w-40">
-                <option value="all">All portals</option>
-                {portals.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-              </select>
+              <Choice aria-label="Job portal" value={portal} onChange={setPortal} className="w-40" options={[{ value: "all", label: "All portals" }, ...portals.map(([value, label]) => ({ value, label }))]} />
             )}
-            <select aria-label="Stage or result" value={stage} onChange={(e) => setStage(e.target.value)} className="field w-52">
-              <option value="all">All applications</option>
-              <option value="everything">Every job found</option>
-              <optgroup label="Stage">{STAGE_IDS.map((id) => <option key={id} value={id}>{STAGES[id].label}</option>)}</optgroup>
-              {outcomes.length > 0 && <optgroup label="Not applied">{outcomes.map(([status, label]) => <option key={status} value={`status:${status}`}>{label}</option>)}</optgroup>}
-            </select>
+            <Choice
+              aria-label="Stage or result"
+              value={stage}
+              onChange={setStage}
+              className="w-52"
+              options={[{ value: "all", label: "All applications" }, { value: "everything", label: "Every job found" }]}
+              groups={[
+                { label: "Stage", options: STAGE_IDS.map((id) => ({ value: id, label: STAGES[id].label })) },
+                ...(outcomes.length > 0 ? [{ label: "Not applied", options: outcomes.map(([status, label]) => ({ value: `status:${status}`, label })) }] : []),
+              ]}
+            />
           </div>
         }
       >
         {jobs.length
-          ? <PagedJobs key={`${search}|${portal}|${stage}|${day}`} jobs={jobs} />
+          // The key starts the list over at page 1 whenever a filter changes.
+          ? <JobTable key={`${search}|${portal}|${stage}|${day}`} jobs={jobs} pageSize={25} columnPicker />
           : <Empty>No jobs match. Change the day, search or stage, or add an application you sent yourself.</Empty>}
       </Card>
       {adding && <AddApplication onClose={() => setAdding(false)} />}
@@ -114,7 +128,7 @@ export function Discover() {
   return (
     <>
       <PageHead title="Action required" note="Jobs the automation could not finish, and why. Answer once or apply yourself.">
-        <input aria-label="Search these jobs" type="search" placeholder="Search title or company" value={search} onChange={(e) => setSearch(e.target.value)} className="field w-64" />
+        <TextInput aria-label="Search these jobs" type="search" placeholder="Search title or company" value={search} onChange={(e) => setSearch(e.target.value)} fieldClassName="w-64" />
       </PageHead>
       <div className="grid gap-4">
         {unknownQ.length > 0 && (
@@ -137,8 +151,8 @@ export function Discover() {
         </Card>
         <Card title="Other jobs found" note="Checked in a dry run, skipped, or not completed. Open a row's menu to see why.">
           {others.length
-            ? <PagedJobs key={search} jobs={others} dateLabel="Found on" />
-            : <Empty action={<button className="btn" onClick={() => go("dashboard")}>Go to dashboard</button>}>Nothing here. Start a dry run from the dashboard to see what is out there.</Empty>}
+            ? <JobTable key={search} jobs={others} dateLabel="Found on" pageSize={25} />
+            : <Empty action={<Button variant="secondary" onClick={() => go("dashboard")}>Go to dashboard</Button>}>Nothing here. Start a dry run from the dashboard to see what is out there.</Empty>}
         </Card>
       </div>
     </>
@@ -167,9 +181,9 @@ function UnknownQuestionJobs({ jobs, act }: { jobs: Job[]; act: ReturnType<typeo
                   </p>
                   {question && <p className="mt-0.5 text-sm font-medium text-ink">Question: {question}</p>}
                 </div>
-                <button className="btn" disabled={!job.hasLink} onClick={() => void act(() => api.openJob(job.id))}><ExternalLink aria-hidden className="size-4" />Apply on {job.platformLabel || "portal"}</button>
-                <button className="btn" onClick={() => void act(() => api.setStage(job.id, "applied"), "Marked as applied")}>I applied</button>
-                <button className="btn" onClick={() => void act(() => api.dismissJob(job.id), "Dismissed")}>Dismiss</button>
+                <Button variant="secondary" leadingIcon={ExternalLink} disabled={!job.hasLink} onClick={() => void act(() => api.openJob(job.id))}>Apply on {job.platformLabel || "portal"}</Button>
+                <Button variant="secondary" onClick={() => void act(() => api.setStage(job.id, "applied"), "Marked as applied")}>I applied</Button>
+                <Button variant="secondary" onClick={() => void act(() => api.dismissJob(job.id), "Dismissed")}>Dismiss</Button>
               </div>
               {question && (
                 <form
@@ -180,14 +194,15 @@ function UnknownQuestionJobs({ jobs, act }: { jobs: Job[]; act: ReturnType<typeo
                     void act(() => api.saveQuestionAnswer(question, value.trim(), job.id), "Answer saved for future runs");
                   }}
                 >
-                  <input
+                  <TextInput
                     aria-label={`Answer for ${question}`}
                     placeholder="Type your answer to remember for future runs..."
                     value={value}
                     onChange={(e) => setAnswers({ ...answers, [job.id]: e.target.value })}
-                    className="field min-w-52 flex-1"
+                    fieldClassName="min-w-52"
+                    className=""
                   />
-                  <button className="btn btn-primary" disabled={!value.trim()}>Save answer</button>
+                  <Button variant="primary" type="submit" disabled={!value.trim()}>Save answer</Button>
                 </form>
               )}
             </li>
@@ -195,9 +210,9 @@ function UnknownQuestionJobs({ jobs, act }: { jobs: Job[]; act: ReturnType<typeo
         })}
       </ul>
       {jobs.length > shown && (
-        <button type="button" className="btn mt-3" onClick={() => setShown(shown + 20)}>
+        <Button variant="secondary" type="button" onClick={() => setShown(shown + 20)} className="mt-3">
           Show more ({jobs.length - shown} left)
-        </button>
+        </Button>
       )}
     </>
   );
@@ -221,14 +236,14 @@ function ManualJobs({ jobs, act, openLabel, showReason }: { jobs: Job[]; act: Re
             </div>
             {job.stage === "saved"
               ? <StageTag job={job} />
-              : <button className="btn" onClick={() => void act(() => api.setStage(job.id, "saved"), "Saved")}><Bookmark aria-hidden className="size-4" />Save</button>}
-            <button className="btn" disabled={!job.hasLink} onClick={() => void act(() => api.openJob(job.id))}><ExternalLink aria-hidden className="size-4" />{typeof openLabel === "function" ? openLabel(job) : openLabel}</button>
-            <button className="btn" onClick={() => void act(() => api.setStage(job.id, "applied"), "Marked as applied")}>I applied</button>
-            <button className="btn" onClick={() => void act(() => api.dismissJob(job.id), "Dismissed")}>Dismiss</button>
+              : <Button variant="secondary" leadingIcon={Bookmark} onClick={() => void act(() => api.setStage(job.id, "saved"), "Saved")}>Save</Button>}
+            <Button variant="secondary" leadingIcon={ExternalLink} disabled={!job.hasLink} onClick={() => void act(() => api.openJob(job.id))}>{typeof openLabel === "function" ? openLabel(job) : openLabel}</Button>
+            <Button variant="secondary" onClick={() => void act(() => api.setStage(job.id, "applied"), "Marked as applied")}>I applied</Button>
+            <Button variant="secondary" onClick={() => void act(() => api.dismissJob(job.id), "Dismissed")}>Dismiss</Button>
           </li>
         ))}
       </ul>
-      {jobs.length > shown && <button className="btn mt-3 self-center" onClick={() => setShown(shown + PAGE_SIZE)}>Show more ({jobs.length - shown} left)</button>}
+      {jobs.length > shown && <Button variant="secondary" onClick={() => setShown(shown + PAGE_SIZE)} className="mt-3 self-center">Show more ({jobs.length - shown} left)</Button>}
     </>
   );
 }
@@ -253,13 +268,15 @@ function DailyRun() {
           onChange={(schedule_enabled) => void change({ schedule_enabled }, schedule_enabled ? `The app will run every day at ${settings.schedule_time}` : "Daily run turned off")}
         />
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Time">{(p) => <input {...p} type="time" required value={time} onChange={(e) => setTime(e.target.value)} onBlur={() => void saveTime()} className="field" />}</Field>
+          <Field label="Time">{(p) => <TextInput {...p} type="time" required value={time} onChange={(e) => setTime(e.target.value)} onBlur={() => void saveTime()} />}</Field>
           <Field label="What it does">
             {(p) => (
-              <select {...p} value={settings.schedule_live ? "live" : "dry"} onChange={(e) => (e.target.value === "live" ? setConfirming(true) : void change({ schedule_live: false }, "The daily run will only check jobs"))} className="field">
-                <option value="dry">Dry run</option>
-                <option value="live">Live apply</option>
-              </select>
+              <Choice
+                {...p}
+                value={settings.schedule_live ? "live" : "dry"}
+                onChange={(mode) => (mode === "live" ? setConfirming(true) : void change({ schedule_live: false }, "The daily run will only check jobs"))}
+                options={[{ value: "dry", label: "Dry run" }, { value: "live", label: "Live apply" }]}
+              />
             )}
           </Field>
         </div>
@@ -269,8 +286,8 @@ function DailyRun() {
           {(close) => <>
             <p>The daily run will send real applications across your enabled portals without asking you first. They cannot be taken back from here.</p>
             <div className="mt-5 flex justify-end gap-2.5">
-              <button className="btn" onClick={close}>Cancel</button>
-              <button className="btn btn-primary" onClick={() => { close(); void change({ schedule_live: true }, "The daily run will send real applications"); }}>Allow live applying</button>
+              <Button variant="secondary" onClick={close}>Cancel</Button>
+              <Button variant="primary" onClick={() => { close(); void change({ schedule_live: true }, "The daily run will send real applications"); }}>Allow live applying</Button>
             </div>
           </>}
         </Dialog>
@@ -304,27 +321,7 @@ export function Automation() {
         <Card title="Run history" className="max-h-[30rem]" tour="history">
           {data.runs.length ? (
             <div role="region" tabIndex={0} aria-label="Past runs" className="relative min-h-0 overflow-auto overscroll-contain">
-              <table className="w-full text-left">
-                <thead className="sticky top-0 bg-paper text-soft">
-                  <tr>{["Started", "Took", "Result", "Scanned", "Applied", "Skipped", "Failed"].map((h) => <th key={h} scope="col" className="px-3 py-2 font-medium">{h}</th>)}</tr>
-                </thead>
-                <tbody>
-                  {data.runs.map((run) => {
-                    const { done, skipped, failed } = runFigures(run.counts, run.dry_run);
-                    return (
-                      <tr key={run.started_at} className="border-b border-line last:border-0">
-                        <td className="px-3 py-2 whitespace-nowrap">{dayAndTime(run.started_at)}</td>
-                        <td className="px-3 py-2 whitespace-nowrap">{duration(run.started_at, run.finished_at)}</td>
-                        <td className="px-3 py-2"><Tag tone={RUN_TONES[run.status]}>{RUN_LABELS[run.status]}</Tag></td>
-                        <td className="px-3 py-2">{run.scanned}</td>
-                        <td className="px-3 py-2 whitespace-nowrap">{run.dry_run ? `Dry run, ${done} ready` : done}</td>
-                        <td className="px-3 py-2">{skipped}</td>
-                        <td className="px-3 py-2">{failed}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+              <DataTable label="Past runs" data={data.runs} columns={RUN_COLUMNS} rowId={(run) => run.started_at} pageSize={10} initialSorting={[{ id: "started", desc: true }]} minWidth="560px" />
             </div>
           ) : <Empty>Runs are listed here once you have started one.</Empty>}
         </Card>
@@ -332,7 +329,7 @@ export function Automation() {
           title="Full log"
           note="Since the app was opened. Older logs are kept on your computer for 30 days."
           className="lg:col-span-2"
-          action={<input aria-label="Filter the log" type="search" placeholder="Filter the log" value={search} onChange={(e) => setSearch(e.target.value)} className="field w-56" />}
+          action={<TextInput aria-label="Filter the log" type="search" placeholder="Filter the log" value={search} onChange={(e) => setSearch(e.target.value)} fieldClassName="w-56" />}
         >
           <pre
             ref={box}
@@ -404,9 +401,8 @@ function InterviewPrep({ job }: { job: Job }) {
   const prep = job.prep;
   const ready = prep && !prep.error && prep.questions?.length;
   const make = (
-    <button className="btn" disabled={busy || !status.setup.gemini} title={status.setup.gemini ? undefined : "Add your Gemini API key under Settings first"} onClick={() => void act(() => api.prepareInterview(job.id), "Preparing your interview kit")}>
-      <Sparkles aria-hidden className="size-4" />{busy ? "Preparing…" : ready ? "Make it again" : "Prepare with AI"}
-    </button>
+    <Button variant="secondary" leadingIcon={Sparkles} disabled={busy || !status.setup.gemini} title={status.setup.gemini ? undefined : "Add your Gemini API key under Settings first"} onClick={() => void act(() => api.prepareInterview(job.id), "Preparing your interview kit")}>{busy ? "Preparing…" : ready ? "Make it again" : "Prepare with AI"}
+    </Button>
   );
   if (!ready) {
     return (

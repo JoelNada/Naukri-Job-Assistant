@@ -9,9 +9,15 @@
   },
   "dependencies": {
     "@fontsource-variable/anek-latin": "^5.3.1",
+    "@internationalized/date": "^3.12.1",
+    "@remixicon/react": "^4.9.0",
+    "@tanstack/react-table": "^8.21.3",
     "lucide-react": "^1.89.0",
+    "motion": "^12.42.2",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-aria-components": "^1.23.0",
+    "react-dom": "^19.3.1",
+    "tailwind-merge": "^3.7.3"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",

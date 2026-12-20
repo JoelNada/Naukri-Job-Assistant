@@ -1,5 +1,15 @@
-import { EllipsisVertical, X, type LucideIcon } from "lucide-react";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { EllipsisVertical, type LucideIcon } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import type { ColumnDef } from "@tanstack/react-table";
+import { Chip } from "@/components/base/badges/chip";
+import { DropdownDivider, DropdownGroup, DropdownItem, DropdownPopover, Dropdown, DropdownTrigger } from "@/components/base/dropdown/dropdown";
+import { HintText } from "@/components/base/input/hint-text";
+import { Modal, ModalBody, ModalHeader } from "@/components/base/modal/modal";
+import { ProgressTrack } from "@/components/base/progress/progress";
+import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control";
+import { Switch as BoardSwitch } from "@/components/base/switch/switch";
+import { Button, Choice, TextInput } from "./kit";
+import { DataTable } from "./DataTable";
 import { api, type DayCount, type Job, type Stage } from "./api";
 import { longDate, plural, shortDate } from "./format";
 import { useStore } from "./store";
@@ -15,7 +25,7 @@ export const STAGES: Record<Stage, { label: string; tone: string }> = {
 export const STAGE_IDS = Object.keys(STAGES) as Stage[];
 
 export function Tag({ tone, children }: { tone: string; children: ReactNode }) {
-  return <span className={`inline-flex items-center gap-1.5 rounded px-2 py-0.5 text-sm font-medium whitespace-nowrap ${tone}`}>{children}</span>;
+  return <Chip variant="subtle" className={`gap-1.5 rounded px-2 py-0.5 text-sm font-medium ${tone}`}>{children}</Chip>;
 }
 
 /** The first letter of a company name, in a colour that stays the same for that company. */
@@ -91,30 +101,33 @@ interface SwitchProps {
   disabled?: boolean;
   inverse?: boolean;
 }
+/** On the dark green panel a switch turns marigold when on. */
+const ON_DARK = {
+  "--color-accent-400": "#ffc24d",
+  "--color-accent-500": "#f2b134",
+  "--color-accent-600": "#d99a1f",
+  "--color-accent-700": "#b37c12",
+  "--color-switch-on-chip-start": "#f2b134",
+  "--color-switch-on-chip-end": "#d99a1f",
+} as CSSProperties;
+/** A labelled on/off switch (BoardUI Switch). The whole row toggles it. */
 export function Switch({ label, hint, checked, onChange, disabled, inverse }: SwitchProps) {
   const id = useId();
-  const track = inverse
-    ? checked ? "bg-marigold" : "bg-white/45"
-    : checked ? "bg-brand" : "bg-edge";
   return (
-    <div className="flex items-center justify-between gap-3">
-      <label htmlFor={id} className="min-w-0">
-        <span className="font-medium">{label}</span>
-        {hint && <span id={`${id}-hint`} className={`block text-sm ${inverse ? "text-white/75" : "text-soft"}`}>{hint}</span>}
-      </label>
-      <button
-        id={id}
-        type="button"
-        role="switch"
-        aria-checked={checked}
-        aria-describedby={hint && `${id}-hint`}
-        disabled={disabled}
-        onClick={() => onChange(!checked)}
-        className={`h-6 w-11 shrink-0 group rounded-full p-0.5 transition-colors disabled:opacity-60 ${track}`}
-      >
-        <span className={`block h-5 w-5 rounded-full bg-white transition-all duration-400 ease-spring group-active:w-6 ${checked ? "translate-x-5 group-active:translate-x-4" : ""}`} />
-      </button>
-    </div>
+    <BoardSwitch
+      aria-label={label}
+      aria-describedby={hint && `${id}-hint`}
+      isSelected={checked}
+      onChange={onChange}
+      isDisabled={disabled}
+      style={inverse ? ON_DARK : undefined}
+      className="flex w-full flex-row-reverse items-center justify-between gap-3"
+    >
+      <span className="block min-w-0 text-left">
+        <span className={`block font-medium ${inverse ? "text-white" : "text-ink"}`}>{label}</span>
+        {hint && <span id={`${id}-hint`} className={`block text-sm font-normal ${inverse ? "text-white/75" : "text-soft"}`}>{hint}</span>}
+      </span>
+    </BoardSwitch>
   );
 }
 
@@ -123,16 +136,17 @@ interface FieldProps {
   hint?: string;
   error?: string;
   className?: string;
-  children: (props: { id: string; "aria-invalid": boolean; "aria-describedby"?: string }) => ReactNode;
+  children: (props: { id: string; "aria-invalid": boolean; "aria-describedby"?: string; "aria-labelledby": string }) => ReactNode;
 }
+/** A label, its control and a hint or error underneath, in BoardUI's label and hint styles. */
 export function Field({ label, hint, error, className = "", children }: FieldProps) {
   const id = useId();
   const note = error || hint;
   return (
-    <div className={className}>
-      <label htmlFor={id} className="mb-1 block font-medium">{label}</label>
-      {children({ id, "aria-invalid": !!error, "aria-describedby": note && `${id}-note` })}
-      {note && <p id={`${id}-note`} className={`mt-1 text-sm ${error ? "text-brick" : "text-soft"}`}>{note}</p>}
+    <div className={`flex flex-col gap-1 ${className}`}>
+      <label id={`${id}-label`} htmlFor={id} className="text-body-medium text-text-primary">{label}</label>
+      {children({ id, "aria-invalid": !!error, "aria-describedby": note && `${id}-note`, "aria-labelledby": `${id}-label` })}
+      {note && <HintText id={`${id}-note`} isInvalid={!!error} className={error ? "text-brick" : "text-soft"}>{note}</HintText>}
     </div>
   );
 }
@@ -143,29 +157,16 @@ interface DialogProps {
   onClose: () => void;
   children: (close: () => void) => ReactNode;
 }
+/** A window over the page (BoardUI Modal). Escape, the close button or a click outside closes it. */
 export function Dialog({ title, onClose, children }: DialogProps) {
-  const ref = useRef<HTMLDialogElement>(null);
-  const id = useId();
-  useEffect(() => {
-    const dialog = ref.current!;
-    if (!dialog.open) dialog.showModal();
-  }, []);
-  // It stays modal while it fades out, so a quick click cannot reach the page and be lost.
-  const close = () => {
-    const dialog = ref.current!;
-    dialog.dataset.closing = "";
-    void Promise.allSettled(dialog.getAnimations().map((animation) => animation.finished)).then(() => dialog.close());
-  };
+  // Closing hands straight back to the owner. Waiting for a closing animation first meant a quick
+  // second click (open, Escape, open again) landed on a dialog that was about to vanish.
+  const close = () => onClose();
   return (
-    <dialog ref={ref} aria-labelledby={id} onClose={onClose} onCancel={(event) => { event.preventDefault(); close(); }} className="window m-auto w-[min(30rem,92vw)] rounded-xl bg-surface p-5 text-ink">
-      <div className="mb-4 flex items-start justify-between gap-3">
-        <h2 id={id} className="text-xl font-semibold">{title}</h2>
-        <button type="button" aria-label="Close" onClick={close} className="rounded p-1 text-soft hover:text-ink">
-          <X aria-hidden className="size-5" />
-        </button>
-      </div>
-      {children(close)}
-    </dialog>
+    <Modal isOpen onOpenChange={(open) => { if (!open) close(); }} size="md" className="text-ink">
+      <ModalHeader title={<span className="text-xl font-semibold text-ink">{title}</span>} />
+      <ModalBody className="text-base text-ink">{children(close)}</ModalBody>
+    </Modal>
   );
 }
 
@@ -182,97 +183,149 @@ function InterviewDialog({ job, onClose }: { job: Job; onClose: () => void }) {
       >
         <p className="mb-4">{job.title}, {job.company}</p>
         <Field label="Date and time">
-          {(props) => <input {...props} className="field" type="datetime-local" required value={when} onChange={(e) => setWhen(e.target.value)} />}
+          {(props) => <TextInput {...props} type="datetime-local" required value={when} onChange={(e) => setWhen(e.target.value)} />}
         </Field>
         <div className="mt-5 flex justify-end">
-          <button className="btn btn-primary">Save interview</button>
+          <Button type="submit" variant="primary">Save interview</Button>
         </div>
       </form>}
     </Dialog>
   );
 }
 
+/** The ⋮ menu on a job row (BoardUI Dropdown): open it, schedule an interview, move it to a stage. */
 export function JobMenu({ job }: { job: Job }) {
   const { act } = useStore();
-  const id = useId();
-  const button = useRef<HTMLButtonElement>(null);
-  const menu = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
   const [scheduling, setScheduling] = useState(false);
-  const item = "block w-full rounded px-2.5 py-1.5 text-left hover:bg-paper focus-visible:bg-paper disabled:text-soft";
-
-  // Fixed to the window, so the table's scroll area cannot cut it off.
-  const place = (event: React.ToggleEvent) => {
-    if (event.newState !== "open") return;
-    const at = button.current!.getBoundingClientRect();
-    const size = menu.current!.getBoundingClientRect();
-    menu.current!.style.left = `${at.right - size.width}px`;
-    menu.current!.style.top = `${at.bottom + size.height + 8 > innerHeight ? Math.max(8, at.top - size.height - 4) : at.bottom + 4}px`;
-  };
   const run = (action: () => void) => () => {
-    menu.current!.hidePopover();
+    setOpen(false);
     action();
   };
-
   return (
     <>
-      <button ref={button} type="button" popoverTarget={id} aria-label={`Actions for ${job.title} at ${job.company}`} className="rounded p-1 text-soft hover:bg-paper hover:text-ink">
-        <EllipsisVertical aria-hidden className="size-5" />
-      </button>
-      <div ref={menu} id={id} popover="auto" onToggle={place} className="menu origin-top-right fixed m-0 w-52 rounded-lg border border-line bg-surface p-1.5 text-left text-ink shadow-lg">
-        {job.reason && <p className="mb-1.5 border-b border-line px-2.5 pt-1 pb-2 text-sm break-words text-soft">{job.reason}</p>}
-        {job.hasLink && <button className={item} onClick={run(() => void act(() => api.openJob(job.id)))}>Open job page</button>}
-        <button className={item} onClick={run(() => setScheduling(true))}>Schedule interview</button>
-        <p className="mt-1.5 border-t border-line px-2.5 pt-2 pb-1 text-sm text-soft">Move to</p>
-        {STAGE_IDS.map((stage) => (
-          <button key={stage} className={item} disabled={job.stage === stage} onClick={run(() => void act(() => api.setStage(job.id, stage), `Moved to ${STAGES[stage].label}`))}>
-            {STAGES[stage].label}{job.stage === stage && " (current)"}
-          </button>
-        ))}
-        {job.manual && (
-          <button className={`${item} mt-1.5 text-brick`} onClick={run(() => void act(() => api.removeApplication(job.id), "Application removed"))}>Remove application</button>
-        )}
-      </div>
+      <Dropdown isOpen={open} onOpenChange={setOpen}>
+        <DropdownTrigger aria-label={`Actions for ${job.title} at ${job.company}`} className="rounded p-1 text-soft hover:bg-paper hover:text-ink">
+          <EllipsisVertical aria-hidden className="size-5" />
+        </DropdownTrigger>
+        <DropdownPopover aria-label={`Actions for ${job.title}`} placement="bottom end" variant="compact" className="w-56 text-ink">
+          {job.reason && <p className="px-2 pt-1 pb-1 text-sm break-words text-soft">{job.reason}</p>}
+          {job.reason && <DropdownDivider />}
+          <DropdownGroup>
+            {job.hasLink && <DropdownItem onSelect={run(() => void act(() => api.openJob(job.id)))}>Open job page</DropdownItem>}
+            <DropdownItem onSelect={run(() => setScheduling(true))}>Schedule interview</DropdownItem>
+          </DropdownGroup>
+          <DropdownDivider />
+          <DropdownGroup label="Move to">
+            {STAGE_IDS.map((stage) =>
+              job.stage === stage ? (
+                <DropdownItem key={stage} selected>{STAGES[stage].label} (current)</DropdownItem>
+              ) : (
+                <DropdownItem key={stage} onSelect={run(() => void act(() => api.setStage(job.id, stage), `Moved to ${STAGES[stage].label}`))}>{STAGES[stage].label}</DropdownItem>
+              ),
+            )}
+          </DropdownGroup>
+          {job.manual && (
+            <>
+              <DropdownDivider />
+              <DropdownItem className="text-brick" onSelect={run(() => void act(() => api.removeApplication(job.id), "Application removed"))}>Remove application</DropdownItem>
+            </>
+          )}
+        </DropdownPopover>
+      </Dropdown>
       {scheduling && <InterviewDialog job={job} onClose={() => setScheduling(false)} />}
     </>
   );
 }
 
-export function JobTable({ jobs, dateLabel = "Applied on" }: { jobs: Job[]; dateLabel?: string }) {
-  const heads = ["Job title", "Company", "Match", "Status", dateLabel];
-  const showPortal = new Set(jobs.map((j) => j.platform)).size > 1;
+const NOT_APPLIED = "__none";
+
+/** The status of one job as a dropdown: picking a stage moves the job there straight away. */
+export function StatusSelect({ job }: { job: Job }) {
+  const { act } = useStore();
+  const tone = job.stage ? STAGES[job.stage].tone : job.status === "unconfirmed" ? "bg-marigold-tint text-marigold-ink" : "bg-mute-tint text-soft";
   return (
-    <div className="relative overflow-x-auto">
-      <table className="w-full min-w-[640px] text-left">
-        <thead>
-          <tr className="bg-paper">
-            {heads.map((head) => <th key={head} scope="col" className="px-3 py-2 font-medium text-soft first:rounded-l-md">{head}</th>)}
-            <th scope="col" className="w-12 rounded-r-md"><span className="sr-only">Actions</span></th>
-          </tr>
-        </thead>
-        <tbody>
-          {jobs.map((job) => {
-            const date = dateLabel === "Applied on" ? job.appliedOn : job.seenOn;
-            return (
-              <tr key={job.id} className="border-b border-line last:border-0">
-                <td className="max-w-72 truncate px-3 py-2 font-medium" title={job.title}>{job.title}</td>
-                <td className="max-w-56 px-3 py-2" title={job.company}>
-                  <span className="flex items-center gap-2.5">
-                    <CompanyMark name={job.company} />
-                    <span className="truncate">{job.company}</span>
-                    {showPortal && job.platformLabel && <Tag tone="bg-paper text-soft">{job.platformLabel}</Tag>}
-                  </span>
-                </td>
-                <td className="px-3 py-2">{job.match ? <Tag tone="bg-brand-tint text-brand-deep">{job.match}</Tag> : <span className="text-soft">Not scored</span>}</td>
-                <td className="px-3 py-2" title={job.reason}><StageTag job={job} /></td>
-                <td className="px-3 py-2 whitespace-nowrap">{date ? longDate(date) : <span className="text-soft">{job.status === "unconfirmed" ? "Not confirmed" : job.stage && job.stage !== "saved" ? "Earlier" : "Not applied"}</span>}</td>
-                <td className="px-2 py-1.5 text-right"><JobMenu job={job} /></td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
+    <Choice
+      aria-label={`Status of ${job.title} at ${job.company}`}
+      size="sm"
+      value={job.stage ?? NOT_APPLIED}
+      onChange={(stage) => {
+        if (stage !== NOT_APPLIED && stage !== job.stage) void act(() => api.setStage(job.id, stage as Stage), `Moved to ${STAGES[stage as Stage].label}`);
+      }}
+      options={[
+        ...(job.stage ? [] : [{ value: NOT_APPLIED, label: job.statusLabel }]),
+        ...STAGE_IDS.map((id) => ({ value: id, label: STAGES[id].label })),
+      ]}
+      className="w-40"
+      triggerClassName={`rounded-md border-transparent font-medium shadow-none hover:border-transparent hover:shadow-none ${tone}`}
+    />
   );
+}
+
+const matchNumber = (job: Job) => Number.parseInt(job.match, 10) || 0;
+const stageOrder = (job: Job) => (job.stage ? STAGE_IDS.indexOf(job.stage) : -1);
+
+/** Jobs as a sortable, paged table with a status dropdown on every row. */
+export function JobTable({ jobs, dateLabel = "Applied on", pageSize, columnPicker, toolbar }: { jobs: Job[]; dateLabel?: string; pageSize?: number; columnPicker?: boolean; toolbar?: ReactNode }) {
+  const showPortal = new Set(jobs.map((j) => j.platform)).size > 1;
+  const dateOf = (job: Job) => (dateLabel === "Applied on" ? job.appliedOn : job.seenOn);
+  const columns = useMemo<ColumnDef<Job, unknown>[]>(() => [
+    {
+      id: "title",
+      header: "Job title",
+      accessorFn: (job) => job.title.toLowerCase(),
+      cell: ({ row: { original: job } }) => <span className="block max-w-72 truncate font-medium" title={job.title}>{job.title}</span>,
+      meta: { label: "Job title", fixed: true },
+    },
+    {
+      id: "company",
+      header: "Company",
+      accessorFn: (job) => job.company.toLowerCase(),
+      cell: ({ row: { original: job } }) => (
+        <span className="flex max-w-56 items-center gap-2.5" title={job.company}>
+          <CompanyMark name={job.company} />
+          <span className="truncate">{job.company}</span>
+          {showPortal && job.platformLabel && <Tag tone="bg-paper text-soft">{job.platformLabel}</Tag>}
+        </span>
+      ),
+      meta: { label: "Company" },
+    },
+    {
+      id: "match",
+      header: "Match",
+      accessorFn: matchNumber,
+      sortDescFirst: true,
+      cell: ({ row: { original: job } }) => (job.match ? <Tag tone="bg-brand-tint text-brand-deep">{job.match}</Tag> : <span className="text-soft">Not scored</span>),
+      meta: { label: "Match" },
+    },
+    {
+      id: "status",
+      header: "Status",
+      accessorFn: stageOrder,
+      cell: ({ row: { original: job } }) => <span title={job.reason || undefined}><StatusSelect job={job} /></span>,
+      meta: { label: "Status" },
+    },
+    {
+      id: "date",
+      header: dateLabel,
+      accessorFn: (job) => dateOf(job) ?? "",
+      sortDescFirst: true,
+      cell: ({ row: { original: job } }) => {
+        const date = dateOf(job);
+        return date ? <span className="whitespace-nowrap">{longDate(date)}</span> : <span className="text-soft">{job.status === "unconfirmed" ? "Not confirmed" : job.stage && job.stage !== "saved" ? "Earlier" : "Not applied"}</span>;
+      },
+      meta: { label: dateLabel },
+    },
+    {
+      id: "actions",
+      header: () => <span className="sr-only">Actions</span>,
+      enableSorting: false,
+      enableHiding: false,
+      cell: ({ row: { original: job } }) => <JobMenu job={job} />,
+      meta: { className: "w-12 text-right" },
+    },
+  ], [dateLabel, showPortal]);
+  return <DataTable label="Jobs" data={jobs} columns={columns} rowId={(job) => job.id} pageSize={pageSize} columnPicker={columnPicker} toolbar={toolbar} />;
 }
 
 export function ActivityChart({ days, height = 160 }: { days: DayCount[]; height?: number }) {
@@ -343,15 +396,21 @@ export function ActivityChart({ days, height = 160 }: { days: DayCount[]; height
   );
 }
 
+/** 7, 30 or 90 days (BoardUI Segmented Control). */
 export function RangePicker({ value, onChange }: { value: "7" | "30" | "90"; onChange: (value: "7" | "30" | "90") => void }) {
   return (
-    <div role="group" aria-label="Period" className="flex rounded-md border border-line p-0.5">
+    <SegmentedControl
+      aria-label="Period"
+      selectedKeys={[value]}
+      onSelectionChange={(keys) => {
+        const [key] = [...keys];
+        if (key) onChange(String(key) as "7" | "30" | "90");
+      }}
+    >
       {(["7", "30", "90"] as const).map((days) => (
-        <button key={days} type="button" aria-label={`${days}D, last ${days} days`} aria-pressed={value === days} onClick={() => onChange(days)} className={`h-7 rounded px-2.5 text-sm font-medium ${value === days ? "bg-brand text-white" : "text-soft hover:text-ink"}`}>
-          {days}D
-        </button>
+        <SegmentedControlItem key={days} id={days} aria-label={`${days}D, last ${days} days`} className="text-sm">{days}D</SegmentedControlItem>
       ))}
-    </div>
+    </SegmentedControl>
   );
 }
 
@@ -363,7 +422,7 @@ export function Bars({ items, empty }: { items: { label: string; count: number }
       {items.map((item) => (
         <li key={item.label}>
           <div className="mb-1 flex justify-between gap-3"><span className="truncate">{item.label}</span><strong className="font-semibold">{item.count}</strong></div>
-          <div className="h-2 rounded-sm bg-paper"><div className="h-2 rounded-sm bg-brand" style={{ width: `${(item.count / max) * 100}%` }} /></div>
+          <ProgressTrack percentage={(item.count / max) * 100} size="sm" />
         </li>
       ))}
     </ul>
