@@ -339,7 +339,7 @@ class TestInstahyreSessionAndFeed(InstahyreBrowserTestCase):
                     RESUME_MATCH_FILTER_ENABLED=False,
                     MIN_DELAY_SECONDS=0.0,
                     MAX_DELAY_SECONDS=0.0,
-                    SEARCH_QUERIES=["React"],
+                    SEARCH_QUERIES=["Frontend", "React"],
                     TARGET_LOCATIONS=["Bengaluru"],
                     SMTP_USER="",
                 ),

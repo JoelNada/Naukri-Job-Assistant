@@ -7,9 +7,11 @@ import logging
 import os
 import re
 import tempfile
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from rapidfuzz import fuzz
 
@@ -55,37 +57,108 @@ def normalize_text(text: str) -> str:
     return re.sub(r"\s+", " ", cleaned).strip()
 
 
+_RESUME_CACHE_LOCK = threading.Lock()
+_RESUME_TEXT_CACHE: dict[tuple[str, int, int, int], str] = {}
+_RESUME_CACHE_MAX = 8
+_MIN_SCANNED_PDF_TEXT_CHARS = 80
+_MAX_PDF_UPLOAD_BYTES = 10 * 1024 * 1024
+
+
+def compact_text(text: str, max_chars: int) -> str:
+    """Collapse noisy layout whitespace while keeping paragraph breaks, then trim cleanly."""
+    lines = [re.sub(r"[ \t\r\f\v]+", " ", line).strip() for line in (text or "").splitlines()]
+    compact = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+    return compact[:max_chars].strip()
+
+
+def _extract_pdf_uris(resume_path: Path) -> list[str]:
+    """Read embedded /URI link annotations from a PDF (catches icon links in Canva/LaTeX resumes)."""
+    uris: list[str] = []
+    try:
+        from pypdf import PdfReader
+
+        reader = PdfReader(str(resume_path))
+        for page in reader.pages:
+            annots = page.get("/Annots") or []
+            for ref in annots:
+                try:
+                    annot = ref.get_object()
+                    action = annot.get("/A")
+                    uri = action.get("/URI") if action else None
+                    if uri:
+                        uris.append(str(uri).strip())
+                except Exception:
+                    continue
+    except Exception as exc:
+        logger.debug("Could not read PDF link annotations from %s: %s", resume_path, exc)
+    return uris
+
+
 def extract_resume_text(resume_path: Path | None, max_chars: int = 6000) -> str:
-    """Extract plain text from a PDF, DOCX, or text resume to provide context to Gemini."""
+    """Extract and cache compact plain text from a PDF, DOCX, or text resume for Gemini."""
     if not resume_path or not resume_path.exists():
         return ""
 
+    try:
+        stat = resume_path.stat()
+        cache_key = (str(resume_path.resolve()), stat.st_mtime_ns, stat.st_size, max_chars)
+    except OSError:
+        cache_key = None
+
+    if cache_key is not None:
+        with _RESUME_CACHE_LOCK:
+            cached = _RESUME_TEXT_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
+
     suffix = resume_path.suffix.lower()
+    extracted = ""
     try:
         if suffix in (".txt", ".md"):
-            return resume_path.read_text(encoding="utf-8", errors="ignore")[:max_chars].strip()
-        if suffix == ".docx":
-            import zipfile
+            extracted = compact_text(resume_path.read_text(encoding="utf-8", errors="ignore"), max_chars)
+        elif suffix == ".docx":
             import xml.etree.ElementTree as ET
+            import zipfile
 
             with zipfile.ZipFile(resume_path, "r") as zf:
                 xml_content = zf.read("word/document.xml")
             tree = ET.fromstring(xml_content)
-            texts = [elem.text for elem in tree.iter() if elem.tag.endswith("}t") and elem.text]
-            return " ".join(texts)[:max_chars].strip()
-        if suffix == ".pdf":
+            paragraphs: list[str] = []
+            for para in tree.iter():
+                if para.tag.endswith("}p"):
+                    runs = [elem.text for elem in para.iter() if elem.tag.endswith("}t") and elem.text]
+                    line = "".join(runs).strip()
+                    if line:
+                        paragraphs.append(line)
+            if not paragraphs:
+                texts = [elem.text for elem in tree.iter() if elem.tag.endswith("}t") and elem.text]
+                extracted = compact_text(" ".join(texts), max_chars)
+            else:
+                extracted = compact_text("\n".join(paragraphs), max_chars)
+        elif suffix == ".pdf":
             from pypdf import PdfReader
 
             reader = PdfReader(str(resume_path))
-            parts = []
+            parts: list[str] = []
+            total = 0
             for page in reader.pages:
-                txt = page.extract_text() or ""
-                if txt.strip():
-                    parts.append(txt.strip())
-            return "\n".join(parts)[:max_chars].strip()
+                txt = (page.extract_text() or "").strip()
+                if txt:
+                    parts.append(txt)
+                    total += len(txt) + 1
+                    if total >= max_chars * 2:
+                        break
+            extracted = compact_text("\n".join(parts), max_chars)
     except Exception as exc:
         logger.warning("Could not read resume text from %s: %s", resume_path, exc)
-    return ""
+        return ""
+
+    if cache_key is not None:
+        with _RESUME_CACHE_LOCK:
+            if len(_RESUME_TEXT_CACHE) >= _RESUME_CACHE_MAX:
+                _RESUME_TEXT_CACHE.pop(next(iter(_RESUME_TEXT_CACHE)))
+            _RESUME_TEXT_CACHE[cache_key] = extracted
+    return extracted
 
 
 def create_genai_client(api_key: str) -> Any:
@@ -630,6 +703,63 @@ def _extract_json_object(raw: str) -> dict[str, Any]:
     raise ValueError("AI did not return a JSON object.")
 
 
+def _clean_http_url(value: Any) -> str:
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    parsed = urlsplit(raw)
+    if parsed.scheme.lower() in ("http", "https") and parsed.netloc:
+        return raw
+    return ""
+
+
+def _normalize_extracted_profile(data: dict[str, Any]) -> dict[str, Any]:
+    """Normalize AI-extracted resume fields so UI/settings receive clean, safe types."""
+    out = dict(data)
+    raw_queries = out.get("search_queries")
+    if isinstance(raw_queries, list):
+        deduped: list[str] = []
+        seen: set[str] = set()
+        for item in raw_queries:
+            if not isinstance(item, str):
+                continue
+            clean = re.sub(r"\s+", " ", item).strip()
+            key = clean.lower()
+            if clean and key not in seen:
+                seen.add(key)
+                deduped.append(clean)
+            if len(deduped) >= 6:
+                break
+        out["search_queries"] = deduped
+    elif isinstance(raw_queries, str):
+        parts = [re.sub(r"\s+", " ", p).strip() for p in re.split(r"[\n,;]+", raw_queries) if p.strip()]
+        out["search_queries"] = list(dict.fromkeys(parts))[:6]
+
+    if "experience_years" in out:
+        exp = out.get("experience_years")
+        if isinstance(exp, bool):
+            out["experience_years"] = None
+        elif isinstance(exp, (int, float)):
+            out["experience_years"] = max(0, min(50, int(exp)))
+        elif isinstance(exp, str):
+            m = re.search(r"\d+", exp)
+            out["experience_years"] = max(0, min(50, int(m.group(0)))) if m else None
+        else:
+            out["experience_years"] = None
+
+    raw_skills = out.get("skills")
+    if isinstance(raw_skills, list):
+        skills = [str(s).strip() for s in raw_skills if str(s or "").strip()]
+        out["skills"] = ", ".join(dict.fromkeys(skills))
+    elif raw_skills is not None:
+        out["skills"] = str(raw_skills).strip()
+
+    for url_key in ("linkedin_url", "github_url"):
+        if url_key in out:
+            out[url_key] = _clean_http_url(out.get(url_key))
+    return out
+
+
 def extract_profile_and_keywords_from_resume(
     resume_path: Path,
     gemini_api_key: str,
@@ -661,26 +791,39 @@ def extract_profile_and_keywords_from_resume(
     )
 
     resume_text = extract_resume_text(resume_path, max_chars=8000)
-    if resume_text:
-        contents: Any = f"{instruction}\nResume:\n{resume_text}"
-    elif resume_path.suffix.lower() == ".pdf" and client is not None:
+    is_pdf = resume_path.suffix.lower() == ".pdf"
+    use_pdf_bytes = is_pdf and client is not None and len(resume_text) < _MIN_SCANNED_PDF_TEXT_CHARS
+    if use_pdf_bytes:
+        size = resume_path.stat().st_size
+        if size > _MAX_PDF_UPLOAD_BYTES:
+            raise ValueError(
+                f"Resume PDF '{resume_path.name}' is too large ({size // (1024 * 1024)} MB) for scanned OCR fallback. "
+                "Please compress it under 10 MB or export a text-based PDF."
+            )
         from google.genai import types
 
-        # Fallback for scanned/Canva/image PDFs: send PDF bytes directly to Gemini
+        # Fallback for scanned/Canva/image PDFs (including ones with only tiny junk headers): send PDF bytes directly
         pdf_bytes = resume_path.read_bytes()
-        contents = [
+        contents: Any = [
             types.Part.from_bytes(data=pdf_bytes, mime_type="application/pdf"),
             instruction,
         ]
+    elif resume_text:
+        contents = f"{instruction}\nResume:\n{resume_text}"
     else:
         raise ValueError(
             f"Could not extract text from '{resume_path.name}'. Please select a text-based PDF, DOCX, or TXT resume."
         )
 
     raw = GATE.send(client, contents, model or config.GEMINI_MODEL_OPTIONS[0], in_run=False)
-    data = _extract_json_object(raw)
-    # Supplement LinkedIn/GitHub URLs directly from resume text if AI omitted them.
-    for key, val in _extract_profile_links_from_text(resume_text).items():
-        if not str(data.get(key) or "").strip():
-            data[key] = val
+    data = _normalize_extracted_profile(_extract_json_object(raw))
+    # Supplement LinkedIn/GitHub URLs directly from resume text and PDF link annotations if AI omitted them.
+    link_source = resume_text
+    if is_pdf:
+        uris = _extract_pdf_uris(resume_path)
+        if uris:
+            link_source = f"{link_source}\n" + "\n".join(uris)
+    for link_key, val in _extract_profile_links_from_text(link_source).items():
+        if not str(data.get(link_key) or "").strip():
+            data[link_key] = val
     return data

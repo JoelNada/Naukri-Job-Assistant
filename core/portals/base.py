@@ -197,6 +197,108 @@ def matches_location_filter(job_location: str, target_locations: tuple[str, ...]
     return False
 
 
+_QA_TITLE_RE = re.compile(
+    r"\b(?:tester|testing|qa|q\.a\.|sdet|quality assurance|quality analyst|test engineer|automation test(?:ing|er)?|manual test(?:ing|er)?)\b",
+    re.IGNORECASE,
+)
+_QA_QUERY_RE = re.compile(
+    r"\b(?:qa|q\.a\.|test|tester|testing|sdet|quality assurance|quality analyst)\b",
+    re.IGNORECASE,
+)
+_TECH_TITLE_ALIASES: dict[str, tuple[str, ...]] = {
+    "react": ("react", "reactjs", "react.js"),
+    "reactjs": ("react", "reactjs", "react.js"),
+    "react.js": ("react", "reactjs", "react.js"),
+    "frontend": ("frontend", "ui"),
+    "ui": ("ui", "frontend"),
+    "node": ("node", "nodejs", "node.js"),
+    "nodejs": ("node", "nodejs", "node.js"),
+    "node.js": ("node", "nodejs", "node.js"),
+    "next": ("next", "nextjs", "next.js"),
+    "nextjs": ("next", "nextjs", "next.js"),
+    "next.js": ("next", "nextjs", "next.js"),
+    "vue": ("vue", "vuejs", "vue.js"),
+    "vuejs": ("vue", "vuejs", "vue.js"),
+    "vue.js": ("vue", "vuejs", "vue.js"),
+    "angular": ("angular", "angularjs", "angular.js"),
+    "angularjs": ("angular", "angularjs", "angular.js"),
+    "angular.js": ("angular", "angularjs", "angular.js"),
+    "javascript": ("javascript", "js"),
+    "js": ("js", "javascript"),
+    "typescript": ("typescript", "ts"),
+    "ts": ("ts", "typescript"),
+    "golang": ("golang", "go"),
+    "go": ("go", "golang"),
+    "postgres": ("postgres", "postgresql"),
+    "postgresql": ("postgresql", "postgres"),
+    "dotnet": ("dotnet", ".net"),
+    ".net": (".net", "dotnet"),
+}
+
+
+def _normalize_role_text(text: str) -> str:
+    norm = re.sub(r"\s+", " ", (text or "").lower()).strip()
+    norm = re.sub(r"\bfront[\s\-]+end\b", "frontend", norm)
+    norm = re.sub(r"\bback[\s\-]+end\b", "backend", norm)
+    norm = re.sub(r"\bfull[\s\-]+stack\b", "fullstack", norm)
+    return norm
+
+
+def _token_matches(token: str, text_tokens: set[str]) -> bool:
+    if token in text_tokens:
+        return True
+    aliases = _TECH_TITLE_ALIASES.get(token)
+    return bool(aliases and any(alias in text_tokens for alias in aliases))
+
+
+def _first_matching_query(text_norm: str, active_queries: list[str]) -> str | None:
+    """Return the first query whose normalized phrase or distinctive tokens match `text_norm`."""
+    tokens = set(_tokenize_query(text_norm))
+    for query in active_queries:
+        q_norm = _normalize_role_text(query)
+        if q_norm and _contains_term(q_norm, text_norm):
+            return query
+
+        all_tokens = _tokenize_query(q_norm)
+        is_fullstack = "fullstack" in all_tokens
+        distinctive = [
+            tok for tok in all_tokens
+            if tok not in _GENERIC_QUERY_TOKENS and tok not in ("stack", "fullstack") and len(tok) >= 2
+        ]
+        if is_fullstack:
+            if "fullstack" in tokens and (
+                not distinctive or all(_token_matches(tok, tokens) for tok in distinctive)
+            ):
+                return query
+            continue
+
+        if distinctive:
+            if all(_token_matches(tok, tokens) for tok in distinctive):
+                return query
+        elif all_tokens and all(_token_matches(tok, tokens) for tok in all_tokens):
+            return query
+    return None
+
+
+def check_title_relevance(title: str, queries: tuple[str, ...]) -> str | None:
+    """Return a skip reason if a job title is unrelated to configured queries, else None."""
+    active_queries = [q.strip() for q in queries if q.strip()]
+    if not active_queries:
+        return None
+
+    title_norm = _normalize_role_text(title)
+    if not title_norm:
+        return "Title did not match your keywords"
+
+    wants_qa = any(_QA_QUERY_RE.search(q) for q in active_queries)
+    if not wants_qa and _QA_TITLE_RE.search(title_norm):
+        return "Skipped testing/QA role"
+
+    if _first_matching_query(title_norm, active_queries) is not None:
+        return None
+    return f"Title did not match keywords: {title[:60]}"
+
+
 def matches_query_filter(
     title: str,
     skills: tuple[str, ...],
@@ -210,36 +312,11 @@ def matches_query_filter(
     if not active_queries:
         return default_label
 
+    if not any(_QA_QUERY_RE.search(q) for q in active_queries) and _QA_TITLE_RE.search(title or ""):
+        return None
+
     combined = " ".join([title or "", " ".join(skills), summary or ""]).lower()
-    combined_norm = re.sub(r"\s+", " ", combined).strip()
-    card_tokens = set(_tokenize_query(combined_norm))
-    if "full-stack" in combined_norm or "full stack" in combined_norm:
-        card_tokens.add("fullstack")
-
-    for query in active_queries:
-        q_norm = re.sub(r"\s+", " ", query.lower()).strip()
-        if q_norm and _contains_term(q_norm, combined_norm):
-            return query
-
-        all_tokens = _tokenize_query(q_norm)
-        is_fullstack = "full stack" in q_norm or "fullstack" in q_norm or "full-stack" in q_norm
-        distinctive = [
-            tok for tok in all_tokens
-            if tok not in _GENERIC_QUERY_TOKENS and tok not in ("stack", "fullstack", "full-stack") and len(tok) >= 2
-        ]
-        if is_fullstack:
-            has_fs = "fullstack" in card_tokens or ("full" in card_tokens and "stack" in card_tokens)
-            if has_fs and (not distinctive or all(tok in card_tokens for tok in distinctive)):
-                return query
-            continue
-
-        if distinctive:
-            if all(tok in card_tokens for tok in distinctive):
-                return query
-        elif all_tokens and all(tok in card_tokens for tok in all_tokens):
-            return query
-
-    return None
+    return _first_matching_query(_normalize_role_text(combined), active_queries)
 
 
 @dataclass(frozen=True)

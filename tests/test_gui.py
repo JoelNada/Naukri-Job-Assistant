@@ -31,6 +31,8 @@ PAGE = Path(gui_app.__file__).parent / "ui" / "dist" / "index.html"
 class AppTestCase(unittest.TestCase):
     def setUp(self) -> None:
         config.ensure_runtime_dirs()
+        saved_queries = list(config.SEARCH_QUERIES)
+        self.addCleanup(setattr, config, "SEARCH_QUERIES", saved_queries)
         for path in (config.APPLIED_JOBS_FILE, config.USER_CONFIG_FILE):
             path.unlink(missing_ok=True)
             self.addCleanup(path.unlink, missing_ok=True)

@@ -5,11 +5,28 @@ on:
     branches: [main, "claude/**"]
     tags: ["v*"]  # a tag like v2.1.0 also publishes the release
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  verify-tag:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Check that the tag matches VERSION
+        run: |
+          tag="${{ github.ref_name }}"
+          expected="v$(tr -d '[:space:]' < VERSION)"
+          if [ "$tag" != "$expected" ]; then
+            echo "Tag '$tag' does not match VERSION '$expected'. Update VERSION before tagging."
+            exit 1
+          fi
+          echo "Tag $tag matches VERSION."
+
   test:
     strategy:
       fail-fast: false
@@ -163,7 +180,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, database, installer]
+    needs: [verify-tag, test, database, installer]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -173,8 +190,6 @@ jobs:
       TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - name: Check that the tag matches VERSION
-        run: test "$TAG" = "v$(tr -d '[:space:]' < VERSION)"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: files

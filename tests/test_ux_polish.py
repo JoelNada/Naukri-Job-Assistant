@@ -134,6 +134,7 @@ class TestExclusionFiltersAndDismiss(unittest.TestCase):
                 patch.multiple(
                     config,
                     ENABLED_PORTALS=["naukri"],
+                    SEARCH_QUERIES=["React"],
                     EXCLUDED_COMPANIES=["Acme Staffing"],
                     EXCLUDED_TITLE_WORDS=["intern"],
                     ENABLE_PROFILE_REFRESH=False,
@@ -248,6 +249,7 @@ class TestPerPortalRunAndTabIsolation(unittest.TestCase):
                 patch.multiple(
                     config,
                     ENABLED_PORTALS=["naukri", "foundit"],
+                    SEARCH_QUERIES=["React"],
                     ENABLE_PROFILE_REFRESH=False,
                     RESUME_MATCH_FILTER_ENABLED=False,
                     MIN_DELAY_SECONDS=0.0,
@@ -294,6 +296,7 @@ class TestPerPortalRunAndTabIsolation(unittest.TestCase):
                 patch.multiple(
                     config,
                     ENABLED_PORTALS=["foundit", "naukri"],
+                    SEARCH_QUERIES=["React"],
                     ENABLE_PROFILE_REFRESH=False,
                     RESUME_MATCH_FILTER_ENABLED=False,
                     MIN_DELAY_SECONDS=0.0,

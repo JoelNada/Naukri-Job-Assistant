@@ -55,7 +55,7 @@ class TestRunOrder(unittest.TestCase):
             patch.object(runner, "CHECK_DELAY", (0, 0)),
             patch.object(browser, "pause", lambda _seconds: automation._page.wait_for_timeout(150)),
             patch.object(resume_matcher, "create_genai_client", return_value=self.ai),
-            patch.multiple(config, RESUME_MATCH_FILTER_ENABLED=match, RESUME_MATCH_THRESHOLD=50, GEMINI_API_KEY="test", DAILY_CAP=cap),  # pragma: allowlist secret
+            patch.multiple(config, SEARCH_QUERIES=["Dev"], RESUME_MATCH_FILTER_ENABLED=match, RESUME_MATCH_THRESHOLD=50, GEMINI_API_KEY="test", DAILY_CAP=cap),  # pragma: allowlist secret
         ):
             automation.run_here(dry_run)
         self.assertIsNone(automation.error)

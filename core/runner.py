@@ -31,7 +31,7 @@ from core.browser import (
 from core.job_export import status_label
 from core.job_scraper import JobListing, collect_jobs
 from core.notifier import build_skipped_external_sections, send_summary_notification
-from core.portals.base import DEFAULT_PORTAL_ID, JobPortal, SearchConfig
+from core.portals.base import DEFAULT_PORTAL_ID, JobPortal, SearchConfig, check_title_relevance
 from core.portals.registry import get_portal, is_implemented_portal, portal_display_name
 from core.profile_refresher import refresh_profile
 from core.questionnaire import QuestionnaireSolver, build_candidate_context, extract_resume_text
@@ -511,6 +511,10 @@ class AutomationRunner:
             blocked_word = next((w for w in excluded_words if _matches_term(w, title_low)), None)
             if blocked_word is not None:
                 self._finish(job, ApplyOutcome("skipped_filtered", f"Skipped title filter: {blocked_word}"))
+                continue
+            title_skip = check_title_relevance(job.title, search_cfg.queries)
+            if title_skip is not None:
+                self._finish(job, ApplyOutcome("skipped_filtered", title_skip))
                 continue
             duplicate = self.tracker.find_cross_portal_duplicate(job.company, job.title, pid)
             if duplicate is not None:

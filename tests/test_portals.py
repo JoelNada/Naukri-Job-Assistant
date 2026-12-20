@@ -262,6 +262,7 @@ class TestMultiPortalRunner(unittest.TestCase):
             patch.multiple(
                 config,
                 ENABLED_PORTALS=["naukri", "foundit"],
+                SEARCH_QUERIES=["React", "Frontend"],
                 PORTAL_SETTINGS={"naukri": {"daily_cap": 1}, "foundit": {"daily_cap": 5}},
                 CROSS_PORTAL_DEDUPE_DAYS=30,
                 MIN_DELAY_SECONDS=0.0,
@@ -299,6 +300,7 @@ class TestMultiPortalRunner(unittest.TestCase):
                         patch.multiple(
                             config,
                             ENABLED_PORTALS=["naukri", "foundit"],
+                            SEARCH_QUERIES=["UI"],
                             MIN_DELAY_SECONDS=0.0,
                             MAX_DELAY_SECONDS=0.0,
                             RESUME_MATCH_FILTER_ENABLED=False,

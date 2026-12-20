@@ -287,7 +287,7 @@ class TestFounditSessionSearchAndRefresh(FounditBrowserTestCase):
                     RESUME_MATCH_FILTER_ENABLED=False,
                     MIN_DELAY_SECONDS=0.0,
                     MAX_DELAY_SECONDS=0.0,
-                    SEARCH_QUERIES=["Frontend"],
+                    SEARCH_QUERIES=["Frontend", "React"],
                     TARGET_LOCATIONS=["Hyderabad"],
                     SMTP_USER="",
                 ),

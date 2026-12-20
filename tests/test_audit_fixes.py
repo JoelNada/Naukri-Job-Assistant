@@ -170,6 +170,68 @@ class TestExportInsightsAndParsingFixes(unittest.TestCase):
         prep = interview_prep.parse_prep('Here is JSON {ok}: {"summary": "Good", "questions": [{"question": "Q1?", "why": "W", "points": ["P1"]}]}')
         self.assertEqual(len(prep["questions"]), 1)
 
+    def test_resume_reader_caching_normalization_and_compaction(self) -> None:
+        import zipfile
+
+        ai.GATE.reset()
+
+        with tempfile.TemporaryDirectory() as folder:
+            # 1. DOCX paragraph preservation + caching + invalidation on rewrite
+            docx_path = Path(folder) / "resume.docx"
+            xml = (
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                '<w:body><w:p><w:r><w:t>Jane Doe</w:t></w:r></w:p>'
+                '<w:p><w:r><w:t>React Developer</w:t></w:r></w:p></w:body></w:document>'
+            )
+            with zipfile.ZipFile(docx_path, "w") as zf:
+                zf.writestr("word/document.xml", xml)
+            self.assertEqual(questionnaire.extract_resume_text(docx_path), "Jane Doe\nReact Developer")
+            with patch("zipfile.ZipFile", side_effect=AssertionError("should use cache")):
+                self.assertEqual(questionnaire.extract_resume_text(docx_path), "Jane Doe\nReact Developer")
+
+            # 2. Normalization of extracted profile fields & URL safety
+            fake_json = (
+                '{"search_queries": ["React Dev", "react dev", "Frontend", "UI", "Full Stack", "Web", "Extra"],'
+                ' "experience_years": "4 years", "skills": ["React", "TypeScript", "React"],'
+                ' "linkedin_url": "javascript:alert(1)", "github_url": "https://github.com/janedoe"}'
+            )
+            pdf_path = Path(folder) / "scanned.pdf"
+            pdf_path.write_bytes(b"%PDF-1.4 tiny")
+            fake_reply = MagicMock(text=fake_json)
+            fake_client = MagicMock()
+            fake_client.models.generate_content.return_value = fake_reply
+            with (
+                patch.object(questionnaire, "create_genai_client", return_value=fake_client),
+                patch.object(questionnaire, "extract_resume_text", return_value="1 / 2"),
+                patch.object(questionnaire, "_extract_pdf_uris", return_value=["https://linkedin.com/in/janedoe"]),
+            ):
+                extracted = questionnaire.extract_profile_and_keywords_from_resume(pdf_path, "fake-key")  # pragma: allowlist secret
+            self.assertEqual(extracted["experience_years"], 4)
+            self.assertEqual(extracted["skills"], "React, TypeScript")
+            self.assertEqual(len(extracted["search_queries"]), 6)
+            self.assertEqual(extracted["linkedin_url"], "https://linkedin.com/in/janedoe")
+            self.assertEqual(extracted["github_url"], "https://github.com/janedoe")
+            # Confirm scanned/tiny-text PDF used multipart bytes fallback
+            sent_contents = fake_client.models.generate_content.call_args.kwargs["contents"]
+            self.assertIsInstance(sent_contents, list)
+
+            # 3. Oversized scanned PDF refused cleanly
+            with (
+                patch.object(questionnaire, "create_genai_client", return_value=fake_client),
+                patch.object(questionnaire, "extract_resume_text", return_value=""),
+                patch.object(questionnaire, "_MAX_PDF_UPLOAD_BYTES", 5),
+            ):
+                with self.assertRaises(ValueError):
+                    questionnaire.extract_profile_and_keywords_from_resume(pdf_path, "fake-key")  # pragma: allowlist secret
+
+            # 4. Batch prompt compacts noisy HTML blank lines/spaces
+            job = JobListing("1", "React Developer", "Acme", "", "", "https://www.naukri.com/1", "React")
+            noisy = "Intro   line\n\n\n\n\n" + ("   \n" * 100) + "React TypeScript"
+            prompt = resume_matcher._batch_prompt("Jane   Doe\n\n\n\nReact", [(job, noisy)])
+            self.assertIn("React TypeScript", prompt)
+            self.assertNotIn("\n\n\n", prompt)
+
     def test_missing_personal_fact_avoids_false_positives(self) -> None:
         with patch.object(config, "CANDIDATE_PROFILE", {k: "" for k in config.CANDIDATE_PROFILE}):
             self.assertIsNone(questionnaire.missing_personal_fact("Have you read our privacy notice?"))
@@ -192,6 +254,41 @@ class TestPortalsTrackerAndRunnerFixes(unittest.TestCase):
         self.assertFalse(base.matches_location_filter("Goal oriented role", ("goa",)))
         self.assertTrue(base.matches_location_filter("Goa, India", ("goa",)))
 
+    def test_title_relevance_blocks_testers_and_unrelated_stacks(self) -> None:
+        queries = (
+            "React Developer",
+            "Frontend Developer",
+            "Web Developer",
+            "Full Stack Developer",
+            "Java Developer",
+            "MERN Stack Developer",
+        )
+        # Should pass
+        for good in (
+            "Senior ReactJS Developer",
+            "Front-End Engineer",
+            "UI Developer",
+            "Full-Stack Engineer",
+            "Java Developer",
+            "MERN Stack Developer",
+            "Web Developer",
+        ):
+            self.assertIsNone(base.check_title_relevance(good, queries), good)
+        # Should be skipped
+        for bad in (
+            "Python Developer",
+            "QA Automation Tester",
+            "Selenium Tester - Java",
+            "Manual Testing Engineer",
+            "SDET - Full Stack",
+            "Salesforce Developer",
+        ):
+            self.assertIsNotNone(base.check_title_relevance(bad, queries), bad)
+        # QA queries themselves still allow QA/tester titles
+        self.assertIsNone(base.check_title_relevance("QA Automation Tester", ("QA Tester",)))
+        # Feed matcher also blocks QA/tester titles for developer queries
+        self.assertIsNone(base.matches_query_filter("QA Automation Tester", ("Java", "Selenium"), "Java automation", queries))
+
     def test_indeed_fccid_and_api_success_guards(self) -> None:
         self.assertEqual(indeed.extract_job_id_from_url("https://in.indeed.com/rc/clk?fccid=abcd1234ef56&cmp=Acme"), "")
         self.assertEqual(indeed.extract_job_id_from_url("https://in.indeed.com/viewjob?jk=abcd1234ef56"), "abcd1234ef56")
@@ -212,7 +309,7 @@ class TestPortalsTrackerAndRunnerFixes(unittest.TestCase):
             tracker = JobTracker(Path(folder) / "applied_jobs.json")
             jobs = [
                 JobListing("1", "React Intern", "Razorpay", "", "", "https://www.naukri.com/1", "React"),
-                JobListing("2", "Internal Tools Engineer", "Razorpay", "", "", "https://www.naukri.com/2", "React"),
+                JobListing("2", "Internal Tools React Engineer", "Razorpay", "", "", "https://www.naukri.com/2", "React"),
             ]
             fake_ctx = MagicMock()
             fake_ctx.__enter__.return_value = (None, MagicMock())
@@ -227,6 +324,7 @@ class TestPortalsTrackerAndRunnerFixes(unittest.TestCase):
                 patch.multiple(
                     config,
                     ENABLED_PORTALS=["naukri"],
+                    SEARCH_QUERIES=["React"],
                     EXCLUDED_COMPANIES=[],
                     EXCLUDED_TITLE_WORDS=["intern"],
                     ENABLE_PROFILE_REFRESH=False,
