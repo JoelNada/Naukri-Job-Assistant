@@ -1,7 +1,7 @@
 import { Bookmark, Download, ExternalLink, Plus, Sparkles } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, type Job } from "./api";
-import { ActivityChart, Bars, Card, Empty, JobMenu, JobTable, RangePicker, STAGES, STAGE_IDS, StageTag, Tag } from "./components";
+import { ActivityChart, Bars, Card, Empty, JobMenu, JobTable, RangePicker, SearchField, STAGES, STAGE_IDS, ResultTag, StageTag, StatusBadge } from "./components";
 import { AddApplication, AutomationControl, RUN_LABELS, RUN_TONES, runFigures } from "./Dashboard";
 import { clock, dayAndTime, duration, longDate, plural } from "./format";
 import { useStore } from "./store";
@@ -72,7 +72,7 @@ export function Applications() {
           <div className="flex max-w-full flex-wrap items-center gap-2.5">
             {day && <button type="button" className="link" onClick={() => setDay("")}>All days</button>}
             <input aria-label="Day applied" title="Show one day" type="date" max={new Date().toLocaleDateString("en-CA")} value={day} onChange={(e) => setDay(e.target.value)} className="field w-40" />
-            <input aria-label="Search by title or company" type="search" placeholder="Search title or company" value={search} onChange={(e) => setSearch(e.target.value)} className="field w-60" />
+            <SearchField label="Search by title or company" placeholder="Search title or company" value={search} onChange={setSearch} className="w-60" />
             <select aria-label="Stage or result" value={stage} onChange={(e) => setStage(e.target.value)} className="field w-52">
               <option value="all">All applications</option>
               <option value="everything">Every job found</option>
@@ -101,7 +101,7 @@ export function Discover() {
   return (
     <>
       <PageHead title="Action required" note="Jobs the automation could not finish, and why. Apply to these yourself.">
-        <input aria-label="Search these jobs" type="search" placeholder="Search title or company" value={search} onChange={(e) => setSearch(e.target.value)} className="field w-64" />
+        <SearchField label="Search these jobs" placeholder="Search title or company" value={search} onChange={setSearch} className="w-64" />
       </PageHead>
       <div className="grid gap-4">
         {limited.length > 0 && (
@@ -130,7 +130,7 @@ function ManualJobs({ jobs, act, openLabel, showReason }: { jobs: Job[]; act: Re
         {jobs.slice(0, shown).map((job) => (
           <li key={job.id} className="flex flex-wrap items-center gap-2.5 border-b border-line/70 py-3 last:border-0">
             <div className="min-w-0 flex-1 basis-44">
-              <p className="truncate font-medium">{job.title}</p>
+              <p className="flex min-w-0 items-center gap-2"><span className="truncate font-medium">{job.title}</span><ResultTag job={job} /></p>
               <p className="truncate text-sm text-soft">{job.company}, found {longDate(job.seenOn)}</p>
               {showReason && job.reason && <p className="mt-0.5 text-sm break-words text-marigold-ink">{job.reason.replace(/\. Apply yourself from Action required\.$/, ".")}</p>}
             </div>
@@ -183,7 +183,7 @@ export function Automation() {
                       <tr key={run.started_at} className="border-b border-line last:border-0">
                         <td className="px-3 py-2 whitespace-nowrap">{dayAndTime(run.started_at)}</td>
                         <td className="px-3 py-2 whitespace-nowrap">{duration(run.started_at, run.finished_at)}</td>
-                        <td className="px-3 py-2"><Tag tone={RUN_TONES[run.status]}>{RUN_LABELS[run.status]}</Tag></td>
+                        <td className="px-3 py-2"><StatusBadge variant={RUN_TONES[run.status]}>{RUN_LABELS[run.status]}</StatusBadge></td>
                         <td className="px-3 py-2">{run.scanned}</td>
                         <td className="px-3 py-2 whitespace-nowrap">{run.dry_run ? `Dry run, ${done} ready` : done}</td>
                         <td className="px-3 py-2">{skipped}</td>
@@ -200,7 +200,7 @@ export function Automation() {
           title="Full log"
           note="Since the app was opened. Older logs are kept on your computer for 30 days."
           className="lg:col-span-2"
-          action={<input aria-label="Filter the log" type="search" placeholder="Filter the log" value={search} onChange={(e) => setSearch(e.target.value)} className="field w-56" />}
+          action={<SearchField label="Filter the log" placeholder="Filter the log" value={search} onChange={setSearch} className="w-56" />}
         >
           <pre
             ref={box}

@@ -26,7 +26,8 @@ import config
 from core.browser import browser_name, is_profile_in_use
 from core.insights import build_insights, job_view
 from core.job_export import export_jobs_csv
-from core.notifier import _send_email, create_file_handler
+from core import gmail
+from core.notifier import create_file_handler, send_daily_summary, send_welcome
 from core.interview_prep import generate_interview_prep
 from core.questionnaire import AiLimitError, build_candidate_context, extract_profile_and_keywords_from_resume, extract_resume_text
 from core.runner import AutomationRunner
@@ -327,12 +328,45 @@ class Api:
             changes["experience_years"] = found["experience_years"]
         return self._save(changes)
 
+    def _store(self, values: dict[str, Any]) -> dict[str, Any]:
+        """Save values the app sets itself (not typed on a form), such as the connected Gmail address."""
+        with self._settings_lock:
+            self._cfg = {**self._cfg, **values}
+            config.save_user_config(self._cfg)
+        return settings_view(self._cfg)
+
+    @_bridge
+    def connect_gmail(self) -> dict[str, Any]:
+        """Opens Google sign-in in the browser and waits (up to 3 minutes) for the user to finish."""
+        address, name = gmail.connect()
+        view = self._store({"gmail_address": address, "gmail_name": name})
+        # One welcome email per Gmail account, sent the first time it is connected on this computer.
+        welcomed = list(self._cfg.get("welcome_sent_to") or [])
+        if address.lower() not in welcomed:
+            try:
+                send_welcome(address, name or str(self._cfg.get("candidate_profile", {}).get("full_name") or "").split(" ")[0])
+                view = self._store({"welcome_sent_to": [*welcomed, address.lower()]})
+            except gmail.GmailError as exc:
+                logger.warning("Welcome email failed: %s", exc)
+        return view
+
+    @_bridge
+    def disconnect_gmail(self) -> dict[str, Any]:
+        gmail.disconnect()
+        # Disconnecting on purpose should not bring the sign-in screen back.
+        return self._store({"gmail_address": "", "gmail_name": "", "sign_in_skipped": True})
+
     @_bridge
     def send_test_email(self) -> str:
-        if not (config.SMTP_USER and config.SMTP_PASSWORD and config.NOTIFY_EMAIL_TO):
-            raise ValueError("Fill in and save the sender, app password and recipient first.")
-        _send_email(subject=f"{APP_TITLE}: test email", body="Your email notifications are working.")
-        return f"Test email sent to {config.NOTIFY_EMAIL_TO}"
+        if not gmail.is_connected():
+            raise ValueError("Connect Gmail first.")
+        jobs = [j for j in self._tracker.get_jobs_by_day(status=None) if not j.get("manual") and j.get("status") != "dry_run"]
+        try:
+            to = send_daily_summary(jobs, test=True)
+        except gmail.GmailDisconnected:
+            self._store({"gmail_address": "", "gmail_name": ""})
+            raise
+        return f"Sent today's summary to {to}"
 
 
 def setup_logging() -> MemoryLogHandler:

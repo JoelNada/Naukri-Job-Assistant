@@ -1,18 +1,64 @@
-import { EllipsisVertical, X, type LucideIcon } from "lucide-react";
+import { EllipsisVertical, Search, X, type LucideIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { api, type DayCount, type Job, type Stage } from "./api";
 import { longDate, plural, shortDate } from "./format";
+import { Status, StatusIndicator, StatusLabel, type StatusVariant } from "@/components/ui/status";
+import { useCountUp } from "./motion";
 import { useStore } from "./store";
 
-export const STAGES: Record<Stage, { label: string; tone: string }> = {
-  saved: { label: "Saved", tone: "bg-mute-tint text-ink" },
-  applied: { label: "Applied", tone: "bg-brand-tint text-brand-deep" },
-  under_review: { label: "Under review", tone: "bg-marigold-tint text-marigold-ink" },
-  interview: { label: "Interview", tone: "bg-sky-tint text-sky" },
-  offer: { label: "Offer", tone: "bg-brand text-white" },
-  rejected: { label: "Rejected", tone: "bg-brick-tint text-brick" },
+export const STAGES: Record<Stage, { label: string; tone: string; variant: StatusVariant }> = {
+  saved: { label: "Saved", tone: "bg-mute-tint text-ink", variant: "default" },
+  applied: { label: "Applied", tone: "bg-brand-tint text-brand-deep", variant: "success" },
+  under_review: { label: "Under review", tone: "bg-marigold-tint text-marigold-ink", variant: "warning" },
+  interview: { label: "Interview", tone: "bg-sky-tint text-sky", variant: "info" },
+  offer: { label: "Offer", tone: "bg-brand text-white", variant: "strong" },
+  rejected: { label: "Rejected", tone: "bg-brick-tint text-brick", variant: "error" },
 };
+
+/** What each automation result looks like before the user moves the job to a stage. */
+const RESULTS: Record<string, StatusVariant> = {
+  applied: "success",
+  manual: "success",
+  unconfirmed: "warning",
+  ai_limit: "warning",
+  skipped_unknown_question: "warning",
+  skipped_external: "info",
+  already_applied_on_site: "info",
+  failed: "error",
+  blocked: "error",
+};
+
+/** A status pill. `live` makes the dot pulse: only for things happening or waiting on someone right now. */
+export function StatusBadge({ variant, live, title, className, children }: { variant: StatusVariant; live?: boolean; title?: string; className?: string; children: ReactNode }) {
+  return (
+    <Status variant={variant} title={title} className={className}>
+      <StatusIndicator live={live} />
+      <StatusLabel>{children}</StatusLabel>
+    </Status>
+  );
+}
 export const STAGE_IDS = Object.keys(STAGES) as Stage[];
+
+/** A search box with a magnifying glass inside it. The browser's own search icons are hidden in index.css. */
+export function SearchField({ label, placeholder, value, onChange, className = "" }: { label: string; placeholder: string; value: string; onChange: (value: string) => void; className?: string }) {
+  return (
+    <div role="search" className={`relative ${className}`}>
+      <Search aria-hidden className="pointer-events-none absolute top-2.5 left-2.5 size-4 text-soft" />
+      <input aria-label={label} type="search" placeholder={placeholder} value={value} onChange={(e) => onChange(e.target.value)} className="field pl-8" />
+    </div>
+  );
+}
+
+/** A total that counts up as it appears. Screen readers get the final number at once. */
+export function CountUp({ value, format = (v) => Math.round(v).toLocaleString("en-IN") }: { value: number; format?: (value: number) => string }) {
+  const shown = useCountUp(value);
+  return (
+    <>
+      <span aria-hidden>{format(shown)}</span>
+      <span className="sr-only">{format(value)}</span>
+    </>
+  );
+}
 
 export function Tag({ tone, children }: { tone: string; children: ReactNode }) {
   return <span className={`inline-flex items-center gap-1.5 rounded px-2 py-0.5 text-sm font-medium whitespace-nowrap ${tone}`}>{children}</span>;
@@ -26,9 +72,14 @@ export function CompanyMark({ name }: { name: string }) {
 }
 
 export function StageTag({ job }: { job: Job }) {
-  if (job.stage) return <Tag tone={STAGES[job.stage].tone}>{STAGES[job.stage].label}</Tag>;
-  const tone = job.status === "unconfirmed" ? "bg-marigold-tint text-marigold-ink" : "bg-mute-tint text-soft";
-  return <Tag tone={tone}>{job.statusLabel}</Tag>;
+  // Under review and an upcoming interview are waiting on the employer, so their dot pulses.
+  if (job.stage) return <StatusBadge variant={STAGES[job.stage].variant} live={job.stage === "under_review" || job.stage === "interview"}>{STAGES[job.stage].label}</StatusBadge>;
+  return <ResultTag job={job} />;
+}
+
+/** What the automation did with a job, whatever stage the user later moved it to. */
+export function ResultTag({ job }: { job: Job }) {
+  return <StatusBadge variant={RESULTS[job.status] ?? "default"} live={job.status === "unconfirmed"}>{job.statusLabel}</StatusBadge>;
 }
 
 interface CardProps {
@@ -323,8 +374,9 @@ export function ActivityChart({ days, height = 160 }: { days: DayCount[]; height
         {labels.map((i, n) => (
           <text key={i} x={x(i)} y={height - 5} textAnchor={n === 0 ? "start" : n === 4 ? "end" : "middle"} className="fill-soft text-[12px]">{shortDate(days[i].date)}</text>
         ))}
-        <path d={`${line}L${x(days.length - 1)},${y(0)}L${x(0)},${y(0)}Z`} className="fill-brand-tint" />
-        <path d={line} fill="none" strokeWidth={2} strokeLinejoin="round" className="stroke-brand" />
+        {/* Keyed by range, so the line draws again when 7, 30 or 90 days is picked. */}
+        <path key={`area-${days.length}`} d={`${line}L${x(days.length - 1)},${y(0)}L${x(0)},${y(0)}Z`} className="fade-in fill-brand-tint" />
+        <path key={`line-${days.length}`} d={line} pathLength={1} fill="none" strokeWidth={2} strokeLinejoin="round" className="draw-in stroke-brand" />
         {point && <circle cx={x(hover!)} cy={y(point.count)} r={5} strokeWidth={2} className="fill-marigold stroke-ink" />}
       </svg>
       <div aria-live="polite">
@@ -358,7 +410,7 @@ export function Bars({ items, empty }: { items: { label: string; count: number }
       {items.map((item) => (
         <li key={item.label}>
           <div className="mb-1 flex justify-between gap-3"><span className="truncate">{item.label}</span><strong className="font-semibold">{item.count}</strong></div>
-          <div className="h-2 rounded-sm bg-paper"><div className="h-2 rounded-sm bg-brand" style={{ width: `${(item.count / max) * 100}%` }} /></div>
+          <div className="h-2 rounded-sm bg-paper"><div className="grow-in h-2 rounded-sm bg-brand" style={{ width: `${(item.count / max) * 100}%` }} /></div>
         </li>
       ))}
     </ul>

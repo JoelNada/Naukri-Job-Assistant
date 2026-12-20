@@ -9,7 +9,10 @@ import keyring
 logger = logging.getLogger(__name__)
 
 SERVICE_NAME = "NaukriJobAssistant"
-SECRET_KEYS = ("gemini_api_key", "smtp_password")
+# Secrets the Settings page can save. The Gmail sign-in token is kept by core/gmail.py and never passes
+# through the interface.
+SECRET_KEYS = ("gemini_api_key",)
+GMAIL_TOKEN_KEY = "gmail_refresh_token"
 
 
 def get_secret(name: str) -> str:

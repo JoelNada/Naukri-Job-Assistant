@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import html
 import logging
 import random
 import threading
@@ -265,25 +264,11 @@ class AutomationRunner:
                 # Waits like human_delay, but pressing Stop ends it at once.
                 self.stop_event.wait(random.uniform(config.MIN_DELAY_SECONDS, config.MAX_DELAY_SECONDS))
 
-    @staticmethod
-    def _send_summary(processed: list[tuple[JobListing, str]], counts: Counter[str], scanned: int) -> None:
-        if not (config.SMTP_USER and config.SMTP_PASSWORD and config.NOTIFY_EMAIL_TO):
-            return
+    def _send_summary(self, processed: list[tuple[JobListing, str]], counts: Counter[str], scanned: int) -> None:
+        """Email the whole day's applications after a live run; Telegram gets this run's counts after any run."""
         lines = [f"Date: {datetime.now():%Y-%m-%d %H:%M}", f"Jobs scanned: {scanned}"]
         lines += [f"{status_label(status)}: {count}" for status, count in counts.most_common()]
-        body = "\n".join(lines)
-        html_body = f"<p>{'<br>'.join(html.escape(line) for line in lines)}</p>"
-        for status, heading in (("applied", "Applied"), ("unconfirmed", "Not confirmed, please check on Naukri")):
-            jobs = [job for job, outcome in processed if outcome == status]
-            if jobs:
-                body += f"\n\n{heading}:\n" + "\n".join(f"- {j.title} @ {j.company} ({j.url})" for j in jobs)
-                items = "".join(
-                    f'<li>{html.escape(j.title)} @ {html.escape(j.company)}: <a href="{html.escape(j.url, quote=True)}">Job link</a></li>'
-                    for j in jobs
-                )
-                html_body += f"<p><strong>{heading}</strong></p><ul>{items}</ul>"
         external = [(job.title, job.company, job.url) for job, outcome in processed if outcome == "skipped_external"]
-        plain_skipped, html_skipped = build_skipped_external_sections(external)
-        send_summary_notification(
-            f"Naukri run summary: {counts['applied']} applied", body + plain_skipped, html_body=html_body + html_skipped
-        )
+        plain_skipped, _ = build_skipped_external_sections(external)
+        today = None if self.dry_run else [j for j in self.tracker.get_jobs_by_day(status=None) if not j.get("manual") and j.get("status") != "dry_run"]
+        send_summary_notification(f"Naukri run summary: {counts['applied']} applied", "\n".join(lines) + plain_skipped, today_jobs=today)

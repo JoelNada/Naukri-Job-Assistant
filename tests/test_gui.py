@@ -16,7 +16,7 @@ from playwright.sync_api import expect, sync_playwright
 
 import config
 import gui_app
-from core import runner
+from core import admins, runner
 from core.applier import ApplyOutcome
 from core.browser import find_local_browser_executable
 from core.insights import build_insights
@@ -33,7 +33,7 @@ class AppTestCase(unittest.TestCase):
         for path in (config.APPLIED_JOBS_FILE, config.USER_CONFIG_FILE):
             path.unlink(missing_ok=True)
             self.addCleanup(path.unlink, missing_ok=True)
-        settings = {"last_seen_version": APP_VERSION, "dry_run": True, "daily_cap": 2, "search_queries": ["Dev"], "resume_match_filter_enabled": False}
+        settings = {"last_seen_version": APP_VERSION, "sign_in_skipped": True, "dry_run": True, "daily_cap": 2, "search_queries": ["Dev"], "resume_match_filter_enabled": False}
         config.save_user_config({**config.get_default_user_config(), **settings})
         original = config.apply_user_config
 
@@ -236,19 +236,33 @@ class TestJobs(AppTestCase):
 
 class TestSettings(AppTestCase):
     def test_invalid_numbers_are_refused_not_replaced(self) -> None:
-        for key, bad in [("daily_cap", "abc"), ("daily_cap", "²"), ("smtp_port", "99999"), ("experience_years", "-3"), ("freshness_value", "")]:
+        for key, bad in [("daily_cap", "abc"), ("daily_cap", "²"), ("notify_email_to", "not an address"), ("experience_years", "-3"), ("freshness_value", "")]:
             with self.subTest(key=key, bad=bad):
                 reply = self.api.save_settings({key: bad, "gemini_model": "changed"})
                 self.assertEqual(list(reply["fields"]), [key])
         self.assertNotEqual(self.call("get_settings")["gemini_model"], "changed", "nothing is saved when one value is wrong")
 
     def test_secrets_are_never_sent_to_the_page(self) -> None:
-        self.call("save_settings", {"gemini_api_key": "FAKE-KEY", "smtp_password": "FAKE-PASS"})
+        self.call("save_settings", {"gemini_api_key": "FAKE-KEY"})
         self.call("save_settings", {"daily_cap": 9})
         everything = json.dumps([getattr(self.api, name)() for name in ("get_settings", "get_status", "get_data", "get_log")])
         self.assertNotIn("FAKE", everything)
-        self.assertEqual(self.call("get_settings")["secrets_saved"], {"gemini_api_key": True, "smtp_password": True})
+        self.assertEqual(self.call("get_settings")["secrets_saved"], {"gemini_api_key": True})
         self.assertEqual(config.GEMINI_API_KEY, "FAKE-KEY", "saving other settings keeps the key")
+
+    def test_connecting_gmail_sends_one_welcome_and_test_emails_need_it(self) -> None:
+        self.assertIn("Connect Gmail first", self.api.send_test_email()["error"])
+        with (
+            patch.object(gui_app.gmail, "connect", return_value=("me@gmail.com", "Asha")),
+            patch.object(gui_app, "send_welcome") as welcome,
+        ):
+            view = self.call("connect_gmail")
+            self.call("connect_gmail")
+        self.assertEqual(view["gmail"]["address"], "me@gmail.com")
+        welcome.assert_called_once_with("me@gmail.com", "Asha")
+        with patch.object(gui_app.gmail, "disconnect") as disconnect:
+            self.assertEqual(self.call("disconnect_gmail")["gmail"]["address"], "")
+        disconnect.assert_called_once()
 
     def test_autofill_keeps_details_the_resume_does_not_mention(self) -> None:
         self.call("save_settings", {"resume_path": __file__, "gemini_api_key": "FAKE", "candidate_profile": {"full_name": "Asha", "expected_ctc": "12 LPA"}})
@@ -372,6 +386,35 @@ class TestInterface(AppTestCase):
             expect(self.page.get_by_role("heading", level=1)).to_be_visible()
         expect(self.page.get_by_role("heading", name="Search & limits")).to_be_visible()
 
+    def test_admin_dashboard_opens_only_for_app_builders(self) -> None:
+        self.open()
+        expect(self.page.get_by_role("button", name="Admin")).to_have_count(0)
+        with (
+            patch.dict(admins.ADMINS, {"Builder": admins.fingerprint("me@gmail.com")}),
+            patch.object(gui_app.gmail, "connect", return_value=("me@gmail.com", "Asha")),
+            patch.object(gui_app, "send_welcome"),
+        ):
+            self.call("connect_gmail")
+            self.open()
+            self.click("Admin")
+        expect(self.page.get_by_role("heading", name="Admin dashboard")).to_be_visible()
+        expect(self.page.get_by_text("These are sample numbers")).to_be_visible()
+        self.click("Back to app")
+        expect(self.page.get_by_role("button", name="Admin")).to_be_visible()
+
+    def test_first_start_asks_to_sign_in_and_can_be_skipped(self) -> None:
+        self.call("save_settings", {"sign_in_skipped": False})
+        self.page.goto(PAGE.as_uri())
+        expect(self.page.get_by_role("button", name="Continue with Google")).to_be_visible()
+        with patch.object(gui_app.gmail, "connect", side_effect=gui_app.gmail.GmailError("Google did not give permission, so Gmail was not connected.")):
+            self.click("Continue with Google")
+            expect(self.page.get_by_text("Google did not give permission")).to_be_visible()
+        self.click("Continue without signing in")
+        expect(self.page.get_by_role("heading", level=1)).to_be_visible()
+        self.page.reload()
+        expect(self.page.get_by_role("heading", level=1)).to_be_visible()
+        expect(self.page.get_by_role("button", name="Continue with Google")).to_have_count(0)
+
     def test_tour_visits_every_change_and_is_shown_once(self) -> None:
         self.api._upgraded_from = "1.0.0"
         self.open()
@@ -417,11 +460,11 @@ class TestInterface(AppTestCase):
 
     def test_sidebar_expands_and_is_remembered(self) -> None:
         self.open()
-        self.click("Expand sidebar")
-        expect(self.page.get_by_role("button", name="Collapse sidebar")).to_be_visible()
+        self.click("Keep open")
+        expect(self.page.get_by_role("button", name="Unpin sidebar")).to_be_visible()
         self.page.wait_for_timeout(200)
         self.open()
-        expect(self.page.get_by_role("button", name="Collapse sidebar")).to_be_visible()
+        expect(self.page.get_by_role("button", name="Unpin sidebar")).to_be_visible()
 
     def test_live_run_needs_confirmation(self) -> None:
         self.call("save_settings", {"dry_run": False})
@@ -474,7 +517,7 @@ class TestInterface(AppTestCase):
     def test_saved_key_is_not_shown_and_can_be_removed(self) -> None:
         self.call("save_settings", {"gemini_api_key": "FAKE"})
         self.open()
-        self.click("Your profile")
+        self.page.get_by_label("Sidebar").get_by_role("button", name="Settings").click()
         expect(self.page.get_by_label("API key")).to_have_value("")
         self.click("Remove saved key")
         expect(self.page.get_by_text("Create a key in Google AI Studio")).to_be_visible()

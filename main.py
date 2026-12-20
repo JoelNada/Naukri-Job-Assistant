@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import html
 import logging
 import random
 import sys
@@ -166,27 +165,13 @@ def main(argv: list[str] | None = None) -> int:
             f"- {title} @ {company} ({url})" for title, company, url in applied_jobs
         )
 
-    html_lines = [
-        f"<p><strong>Mode:</strong> {html.escape(mode_label)}<br>"
-        f"<strong>Date:</strong> {html.escape(tracker.today_key())}<br>"
-        f"<strong>Today's Total Applied:</strong> {today_applied} / {config.DAILY_CAP}<br>"
-        f"<strong>Run Breakdown:</strong> {html.escape(str(breakdown))}</p>"
-    ]
-    if applied_jobs:
-        items = "".join(
-            f'<li>{html.escape(title)} @ {html.escape(company)} — '
-            f'<a href="{html.escape(url, quote=True)}">Job Link</a></li>'
-            for title, company, url in applied_jobs
-        )
-        html_lines.append(f"<p><strong>Applied Jobs:</strong></p><ul>{items}</ul>")
-    plain_skipped, html_skipped = build_skipped_external_sections(skipped_external_jobs)
+    plain_skipped, _ = build_skipped_external_sections(skipped_external_jobs)
     summary += plain_skipped
-    if html_skipped:
-        html_lines.append(html_skipped)
-    html_summary = "\n".join(html_lines)
+    # The email covers everything applied to today (all runs), in the React Email design; practice runs send none.
+    today_jobs = None if dry_run else [j for j in tracker.get_jobs_by_day(status=None) if not j.get("manual") and j.get("status") != "dry_run"]
 
     logger.info("Run finished.\n%s", summary)
-    send_summary_notification(f"Naukri Auto-Apply ({mode_label}) Summary", summary, html_body=html_summary)
+    send_summary_notification(f"Naukri Auto-Apply ({mode_label}) Summary", summary, today_jobs=today_jobs)
     return 0
 
 

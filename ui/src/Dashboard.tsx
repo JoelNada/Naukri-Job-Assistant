@@ -4,7 +4,8 @@ import {
 } from "lucide-react";
 import { Fragment, useState, type ReactNode } from "react";
 import { api, type Activity, type Kpi, type Settings, type Stage } from "./api";
-import { ActivityChart, ClassicCard as Card, CompanyMark, Dialog, Empty, Field, JobTable, RangePicker, STAGES, Switch, Tag } from "./components";
+import { ActivityChart, ClassicCard as Card, CompanyMark, Dialog, Empty, Field, JobTable, RangePicker, STAGES, StatusBadge, Switch, CountUp } from "./components";
+import { Status, StatusIndicator, StatusLabel } from "@/components/ui/status";
 import { clock, dayAndTime, duration, greeting, plural, shortDate, todayLabel } from "./format";
 import { SearchLimits } from "./SearchLimits";
 import { useStore } from "./store";
@@ -70,12 +71,12 @@ function KpiCard({ icon: Icon, label, kpi, tone, stage, percent, fewerIsBetter }
   const good = fewerIsBetter ? change < 0 : change > 0;
   const size = percent && kpi.previous ? `${Math.round((Math.abs(change) / kpi.previous) * 100)}%` : Math.abs(change);
   return (
-    <button type="button" onClick={() => showApplications({ stage: stage ?? "all" })} className="card press group flex items-center gap-4 p-4 text-left hover:border-soft">
+    <button type="button" onClick={() => showApplications({ stage: stage ?? "all" })} className="card press lift group flex items-center gap-4 p-4 text-left hover:border-soft">
       <span className={`grid size-14 shrink-0 place-items-center rounded-lg ${tone}`}><Icon aria-hidden className="size-7" strokeWidth={1.6} /></span>
       <span className="min-w-0 flex-1">
         <span className="block font-medium">{label}</span>
         <span className="flex items-center gap-2">
-          <span className="text-3xl leading-none font-semibold">{kpi.value}</span>
+          <span className="text-3xl leading-none font-semibold"><CountUp value={kpi.value} /></span>
           <span className={`text-sm font-medium ${!change ? "text-soft" : good ? "text-brand" : "text-brick"}`} title="Compared with the 30 days before">
             {change ? `${change > 0 ? "+" : "−"}${size}` : "No change"}
           </span>
@@ -127,7 +128,7 @@ function SetupRow({ icon: Icon, name, detail, ready, action }: { icon: LucideIco
         <p className="leading-tight font-medium">{name}</p>
         <p className="truncate text-sm text-soft" title={detail}>{detail}</p>
       </div>
-      {ready ? <Tag tone="bg-brand-tint text-brand-deep">Ready</Tag> : action}
+      {ready ? <StatusBadge variant="success">Ready</StatusBadge> : action}
     </li>
   );
 }
@@ -145,8 +146,8 @@ function SetupStatus() {
   return (
     <Card icon={CircleCheck} title="Automation status" note="Check the readiness of required components">
       <ul className="-mt-1">
-        <SetupRow icon={UserRound} name="Naukri session" detail={login} ready={!!session.logged_in && !busy} action={busy ? <Tag tone="bg-mute-tint text-soft">In use</Tag> : <button className={small} onClick={() => void act(api.openLogin)}>Log in</button>} />
-        <SetupRow icon={Globe} name="Browser" detail={browser ?? "Install Google Chrome or Edge"} ready={!!browser} action={<Tag tone="bg-brick-tint text-brick">Missing</Tag>} />
+        <SetupRow icon={UserRound} name="Naukri session" detail={login} ready={!!session.logged_in && !busy} action={busy ? <StatusBadge variant="info" live>In use</StatusBadge> : <button className={small} onClick={() => void act(api.openLogin)}>Log in</button>} />
+        <SetupRow icon={Globe} name="Browser" detail={browser ?? "Install Google Chrome or Edge"} ready={!!browser} action={<StatusBadge variant="error">Missing</StatusBadge>} />
         <SetupRow icon={Sparkles} name="Gemini AI" detail={gemini ? "API key saved" : "Needed to answer questions"} ready={gemini} action={<button className={small} onClick={() => go("settings")}>Add key</button>} />
         <SetupRow icon={FileText} name="Resume" detail={resume ?? "No file chosen"} ready={!!resume} action={<button className={small} onClick={() => go("settings")}>Choose</button>} />
       </ul>
@@ -154,7 +155,7 @@ function SetupStatus() {
   );
 }
 
-export const RUN_TONES = { completed: "bg-brand-tint text-brand-deep", stopped: "bg-marigold-tint text-marigold-ink", failed: "bg-brick-tint text-brick" };
+export const RUN_TONES = { completed: "success", stopped: "warning", failed: "error" } as const;
 export const RUN_LABELS = { completed: "Completed", stopped: "Stopped", failed: "Did not finish" };
 
 /** Splits a run's results into the four figures shown for it. */
@@ -180,8 +181,8 @@ function LastRun() {
   return (
     <Card icon={Play} title="Last run" note="Most recent automation run">
       <div className="mb-1 flex flex-wrap gap-2">
-        <Tag tone={RUN_TONES[run.status]}>{RUN_LABELS[run.status]}</Tag>
-        {run.dry_run && <Tag tone="bg-mute-tint text-soft">Dry run</Tag>}
+        <StatusBadge variant={RUN_TONES[run.status]}>{RUN_LABELS[run.status]}</StatusBadge>
+        {run.dry_run && <StatusBadge variant="default">Dry run</StatusBadge>}
       </div>
       <p className="text-sm text-soft">{dayAndTime(run.started_at)}, took {duration(run.started_at, run.finished_at)}</p>
       <dl className="my-3 grid grid-cols-4 divide-x divide-line">
@@ -306,9 +307,10 @@ export function AutomationControl() {
       <header className="mb-3 flex items-center gap-3">
         <Zap aria-hidden className="size-5 text-marigold" strokeWidth={1.75} />
         <h2 id="automation-control" className="flex-1 text-lg font-semibold">Automation control</h2>
-        <span role="status" className="flex items-center gap-2 rounded bg-white/12 px-2 py-0.5 text-sm font-medium">
-          <span className={`size-2 rounded-full ${idle ? "bg-white/60" : "animate-pulse bg-marigold"}`} />{STATES[status.state]}
-        </span>
+        <Status role="status" variant="dark">
+          <StatusIndicator live={!idle} className={idle ? undefined : "!bg-marigold"} />
+          <StatusLabel>{STATES[status.state]}</StatusLabel>
+        </Status>
       </header>
 
       <button disabled={!idle} onClick={() => (settings.dry_run ? void start(true) : setConfirming(true))} className="press mb-2.5 flex h-11 w-full items-center justify-center gap-2 rounded-md bg-marigold text-base font-semibold text-ink hover:bg-[#ffc24d] disabled:opacity-50 disabled:hover:bg-marigold">

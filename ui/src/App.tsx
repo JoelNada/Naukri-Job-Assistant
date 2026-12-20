@@ -1,16 +1,20 @@
-import { Bell, Calendar, ChartNoAxesColumn, CircleAlert, House, Layers, PanelLeftClose, PanelLeftOpen, Search, Settings as Gear, X, Zap, type LucideIcon } from "lucide-react";
-import { Component, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
-import { api, type PageId } from "./api";
+import { Bell, Calendar, ChartNoAxesColumn, Crown, House, Layers, PanelLeftClose, PanelLeftOpen, Search, Settings as Gear, X, Zap, type LucideIcon } from "lucide-react";
+import { motion } from "motion/react";
+import { Component, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Sidebar as SidebarRoot, SidebarBody, SidebarLink } from "@/components/ui/sidebar";
+import { ADMIN_SAMPLE, AdminPage } from "./AdminPage";
+import { api, type PageId, type Settings } from "./api";
 import { Dashboard } from "./Dashboard";
-import { riseIn, useHighlight } from "./motion";
+import { riseIn } from "./motion";
 import { Analytics, Applications, Automation, Discover, Interviews } from "./pages";
 import { SettingsPage } from "./SettingsPage";
+import { SignIn } from "./SignIn";
 import { StoreProvider, useCreateStore, useStore } from "./store";
 import { UpdateCard, WhatsNewTour } from "./Updates";
 
 const NAV: [PageId, string, LucideIcon][] = [
   ["dashboard", "Dashboard", House],
-  ["discover", "Action required", CircleAlert],
+  ["discover", "Action required", Search],
   ["applications", "Applications", Layers],
   ["automation", "Automation", Zap],
   ["interviews", "Interviews", Calendar],
@@ -31,7 +35,29 @@ export function App() {
   if (store === null || typeof store === "string") {
     return <div role="status" className="grid h-full place-items-center text-soft">{store ? `The app could not load: ${store}` : "Opening your workspace"}</div>;
   }
-  return <StoreProvider value={store}><Shell /></StoreProvider>;
+  const signedOut = !store.settings.gmail.address && !store.settings.sign_in_skipped;
+  return <StoreProvider value={store}>{signedOut ? <SignInGate /> : <Shell />}</StoreProvider>;
+}
+
+/** Until the user signs in with Google (or chooses not to), the app opens on the sign-in screen. */
+function SignInGate() {
+  const { setSettings } = useStore();
+  const [waiting, setWaiting] = useState(false);
+  const [error, setError] = useState("");
+  const attempt = async (action: () => Promise<Settings>) => {
+    setError("");
+    try {
+      setSettings(await action());
+    } catch (failure) {
+      setError((failure as Error).message);
+    }
+  };
+  const google = async () => {
+    setWaiting(true);
+    await attempt(api.connectGmail);
+    setWaiting(false);
+  };
+  return <SignIn waiting={waiting} error={error} onGoogle={() => void google()} onSkip={() => void attempt(() => api.saveSettings({ sign_in_skipped: true }))} />;
 }
 
 /** Keeps the sidebar, and any run in progress, reachable if one page breaks. */
@@ -45,7 +71,8 @@ class PageBoundary extends Component<{ children: ReactNode }> {
 }
 
 function Shell() {
-  const { page, toast, dismissToast } = useStore();
+  const { page, toast, dismissToast, settings } = useStore();
+  const [admin, setAdmin] = useState(false);
   const Page = PAGES[page];
   const main = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
@@ -53,12 +80,16 @@ function Shell() {
     void main.current?.scrollTo(0, 0);
     riseIn(main.current!);
   }, [page]);
+  if (admin && settings.is_admin) {
+    // Only the app's builders (core/admins.py) get here. Sample numbers until Supabase is connected.
+    return <div className="h-full overflow-y-auto"><AdminPage data={ADMIN_SAMPLE} sample adminName={settings.gmail.name || "Admin"} onExit={() => setAdmin(false)} /></div>;
+  }
   return (
-    <div className="flex h-full">
+    <div className="flex h-full flex-col md:flex-row">
       <a href="#page" onClick={(event) => { event.preventDefault(); main.current!.focus(); }} className="btn btn-primary fixed top-3 left-3 z-20 not-focus:sr-only">Skip to page</a>
       <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col">
-        <TopBar />
+        <TopBar onAdmin={() => setAdmin(true)} />
         <main ref={main} id="page" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto px-3 py-5 outline-none [scrollbar-gutter:stable] sm:px-6 [view-transition-name:page]">
           <div className="@container mx-auto max-w-[1560px]"><PageBoundary key={page}><Page /></PageBoundary></div>
         </main>
@@ -80,7 +111,7 @@ function Shell() {
 /** The same drawing as assets/logo.svg, which the Windows icon is made from. */
 function Logo() {
   return (
-    <svg aria-hidden className="size-11" viewBox="0 0 48 48" fill="none">
+    <svg aria-hidden className="size-11 shrink-0" viewBox="0 0 48 48" fill="none">
       <rect width="48" height="48" rx="11" fill="#0a4639" />
       <path d="M17 16v-2.5a3.5 3.5 0 0 1 3.5-3.5h5a3.5 3.5 0 0 1 3.5 3.5V16" stroke="#f2b134" strokeWidth="3.5" />
       <rect x="7" y="15.5" width="32" height="23" rx="5" fill="#f2b134" />
@@ -92,54 +123,52 @@ function Logo() {
 
 function Sidebar() {
   const { page, go, settings, setSettings, act } = useStore();
-  const open = settings.sidebar_expanded;
-  const { menu, highlight } = useHighlight<HTMLElement>(page);
-  const toggle = () => {
-    setSettings({ ...settings, sidebar_expanded: !open });
-    void act(() => api.saveSettings({ sidebar_expanded: !open }));
+  const pinned = settings.sidebar_expanded;
+  const [hovered, setHovered] = useState(false);
+  const open = pinned || hovered;
+  const pin = () => {
+    setSettings({ ...settings, sidebar_expanded: !pinned });
+    void act(() => api.saveSettings({ sidebar_expanded: !pinned }));
   };
-  const row = "relative flex h-11 w-full shrink-0 items-center gap-3 rounded-lg px-3 font-medium whitespace-nowrap";
-  const fade = `transition-opacity duration-150 ${open ? "" : "opacity-0"}`;
-  const item = (id: PageId, label: string, Icon: LucideIcon) => (
-    <button
-      key={id}
-      type="button"
-      aria-label={label}
-      title={open ? undefined : label}
-      aria-current={page === id ? "page" : undefined}
-      onClick={() => go(id)}
-      className={`${row} ${page === id ? "text-white" : "text-soft hover:bg-paper hover:text-ink"}`}
-    >
-      <Icon aria-hidden className="size-5 shrink-0" strokeWidth={1.75} /><span className={fade}>{label}</span>
-    </button>
+  const link = (id: PageId, label: string, Icon: LucideIcon) => (
+    <SidebarLink key={id} link={{ label, active: page === id, onClick: () => go(id), icon: <Icon aria-hidden className="size-5" strokeWidth={1.75} /> }} />
   );
-  const ToggleIcon = open ? PanelLeftClose : PanelLeftOpen;
+  const PinIcon = pinned ? PanelLeftClose : PanelLeftOpen;
   return (
-    <aside className={`flex shrink-0 flex-col gap-1.5 overflow-x-hidden overflow-y-auto border-r border-line bg-surface p-1.5 transition-[width] duration-250 ease-natural sm:p-3 ${open ? "w-14 sm:w-56" : "w-14 sm:w-[4.25rem]"}`}>
-      <button type="button" aria-label="Naukri Job Assistant, go to dashboard" title="Go to dashboard" onClick={() => go("dashboard")} className="press mb-3 size-11 shrink-0 rounded-[10px]">
-        <Logo />
-      </button>
-      <nav ref={menu} aria-label="Sidebar" className="relative flex flex-col gap-1.5">
-        <span ref={highlight} aria-hidden className="highlight rounded-lg bg-brand" />
-        {NAV.map(([id, label, icon]) => item(id, label, icon))}
-        <hr className="my-2 border-line" />
-        {item("settings", "Settings", Gear)}
-      </nav>
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-label={open ? "Collapse sidebar" : "Expand sidebar"}
-        title={open ? undefined : "Expand sidebar"}
-        onClick={toggle}
-        className={`${row} mt-auto text-soft hover:bg-paper hover:text-ink max-sm:hidden`}
-      >
-        <ToggleIcon aria-hidden className="size-5 shrink-0" strokeWidth={1.75} /><span className={fade}>Collapse</span>
-      </button>
-    </aside>
+    <SidebarRoot open={open} setOpen={setHovered} animate={!pinned}>
+      <SidebarBody className="justify-between gap-6">
+        <div className="flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto">
+          <button type="button" aria-label="Naukri Job Assistant, go to dashboard" title="Go to dashboard" onClick={() => go("dashboard")} className="press mb-5 flex shrink-0 items-center gap-3 rounded-[10px] text-left">
+            <Logo />
+            {open && (
+              <motion.span initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="leading-tight whitespace-pre">
+                <span className="block font-semibold">Naukri Job</span>
+                <span className="block text-sm text-soft">Assistant</span>
+              </motion.span>
+            )}
+          </button>
+          <nav aria-label="Sidebar" className="flex flex-col gap-1">
+            {NAV.map(([id, label, icon]) => link(id, label, icon))}
+            <hr className="my-2 border-line" />
+            {link("settings", "Settings", Gear)}
+          </nav>
+        </div>
+        <div className="flex flex-col gap-1 max-md:hidden">
+          <SidebarLink link={{ label: pinned ? "Unpin sidebar" : "Keep open", onClick: pin, icon: <PinIcon aria-hidden className="size-5" strokeWidth={1.75} /> }} />
+          <SidebarLink link={{ label: settings.candidate_profile.full_name?.trim() || "Your profile", onClick: () => go("settings"), icon: <Initial /> }} />
+        </div>
+      </SidebarBody>
+    </SidebarRoot>
   );
 }
 
-function TopBar() {
+function Initial() {
+  const { settings } = useStore();
+  const name = settings.candidate_profile.full_name?.trim();
+  return <span aria-hidden className="grid size-7 place-items-center rounded-full bg-ink text-sm font-semibold text-white">{(name || "?")[0].toUpperCase()}</span>;
+}
+
+function TopBar({ onAdmin }: { onAdmin: () => void }) {
   const { go, settings, showApplications } = useStore();
   const search = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -173,6 +202,9 @@ function TopBar() {
         <input ref={search} type="text" aria-label="Search jobs and companies" aria-keyshortcuts="Control+K" placeholder="Search jobs, companies" className="field pl-8 @md:pr-14" />
         <kbd aria-hidden className="pointer-events-none absolute top-2 right-2 hidden rounded @md:block border border-line px-1 font-sans text-xs leading-4 text-soft">Ctrl K</kbd>
       </form>
+      {settings.is_admin && (
+        <button type="button" onClick={onAdmin} className="btn shrink-0"><Crown aria-hidden className="size-4 text-marigold" /><span className="max-sm:sr-only">Admin</span></button>
+      )}
       <Notices />
       <button type="button" aria-label="Your profile" title={name || "Your profile"} onClick={() => go("settings")} className="grid size-9 shrink-0 place-items-center rounded-full bg-ink font-semibold text-white">
         <span aria-hidden>{(name || "?")[0].toUpperCase()}</span>

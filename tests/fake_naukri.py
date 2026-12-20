@@ -68,7 +68,7 @@ def connected(handler=respond, solver=None):
         patch.object(runner, "open_browser", routed),
         patch.object(runner, "collect_jobs", return_value=JOBS),
         patch.object(runner, "QuestionnaireSolver", return_value=solver),
-        patch.multiple(config, ENABLE_PROFILE_REFRESH=False, RESUME_MATCH_FILTER_ENABLED=False, SMTP_USER="", MIN_DELAY_SECONDS=0, MAX_DELAY_SECONDS=0),
+        patch.multiple(config, ENABLE_PROFILE_REFRESH=False, RESUME_MATCH_FILTER_ENABLED=False, GMAIL_ADDRESS="", MIN_DELAY_SECONDS=0, MAX_DELAY_SECONDS=0),
     ):
         yield
 

@@ -100,14 +100,18 @@ export interface Settings {
   headless: boolean;
   enable_profile_refresh: boolean;
   sidebar_expanded: boolean;
+  /** Chose "Continue without signing in" on the first screen. */
+  sign_in_skipped: boolean;
   resume_path: string;
   gemini_model: string;
-  smtp_host: string;
-  smtp_port: number;
-  smtp_user: string;
   notify_email_to: string;
+  email_summary_enabled: boolean;
+  /** The Gmail account summaries are sent from. `available` is false when this copy has no Google sign-in set up. */
+  gmail: { available: boolean; address: string; name: string };
+  /** The connected Gmail is one of the app builders in core/admins.py. */
+  is_admin: boolean;
   candidate_profile: Record<string, string>;
-  secrets_saved: { gemini_api_key: boolean; smtp_password: boolean };
+  secrets_saved: { gemini_api_key: boolean };
   model_options: string[];
 }
 
@@ -164,4 +168,6 @@ export const api = {
   chooseResume: () => call<Settings | null>("choose_resume"),
   autofill: () => call<Settings>("autofill_from_resume"),
   testEmail: () => call<string>("send_test_email"),
+  connectGmail: () => call<Settings>("connect_gmail"),
+  disconnectGmail: () => call<Settings>("disconnect_gmail"),
 };
