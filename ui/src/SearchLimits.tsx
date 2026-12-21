@@ -1,7 +1,9 @@
 import { SlidersHorizontal } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, ApiError, type Settings } from "./api";
+import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control";
 import { ClassicCard as Card, Field, Switch } from "./components";
+import { Button, Choice, TextArea, TextInput } from "./kit";
 import { useStore } from "./store";
 
 const toForm = (s: Settings) => {
@@ -85,7 +87,7 @@ export function SearchLimits() {
     value: form[key] as string,
     onChange: (event: { target: { value: string } }) => setForm({ ...form, [key]: event.target.value }),
   });
-  const number = { inputMode: "numeric", className: "field" } as const;
+  const number = { inputMode: "numeric" } as const;
   const catalog = settings.portal_catalog ?? [];
   const catalogById = new Map(catalog.map((p) => [p.id, p]));
   const selectedPortal = form.enabled_portals[0] || "naukri";
@@ -101,81 +103,81 @@ export function SearchLimits() {
     <Card icon={SlidersHorizontal} title="Search & limits" note="Which jobs the automation looks for, and how many it applies to" tour="search">
       <form className="grid gap-x-5 gap-y-4 lg:grid-cols-[1fr_1.6fr]" onSubmit={(event) => { event.preventDefault(); void save(); }}>
         {catalog.length > 0 && (
-          <div role="radiogroup" aria-label="Job portal" className="flex flex-wrap items-center gap-2 border-b border-line pb-3 lg:col-span-2">
-            <span className="mr-1 font-medium">Job portal</span>
-            {catalog.map((portal) => {
-              const checked = selectedPortal === portal.id;
-              return (
-                <button
+          <div className="flex flex-wrap items-center gap-2 border-b border-line pb-3 lg:col-span-2">
+            <span id="job-portal-label" className="mr-1 font-medium">Job portal</span>
+            <SegmentedControl
+              aria-labelledby="job-portal-label"
+              selectedKeys={[selectedPortal]}
+              onSelectionChange={(keys) => {
+                const [key] = [...keys];
+                if (key) togglePortal(String(key));
+              }}
+              className="flex-wrap"
+            >
+              {catalog.map((portal) => (
+                <SegmentedControlItem
                   key={portal.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={checked}
-                  disabled={!portal.implemented}
-                  title={portal.implemented ? `${portal.name} (${portal.discoveryMode}, default ${portal.defaultCap}/day)` : `${portal.name} support coming next`}
-                  onClick={() => togglePortal(portal.id)}
-                  className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-sm font-medium transition-colors ${
-                    !portal.implemented
-                      ? "border-line bg-paper text-soft opacity-65"
-                      : checked
-                        ? "border-brand bg-brand-tint text-brand-deep"
-                        : "border-line bg-surface text-soft hover:border-soft hover:text-ink"
-                  }`}
+                  id={portal.id}
+                  isDisabled={!portal.implemented}
+                  className="text-sm"
+                  aria-label={portal.implemented ? `${portal.name} (${portal.discoveryMode}, default ${portal.defaultCap}/day)` : `${portal.name} support coming next`}
                 >
-                  <span>{portal.name}</span>
-                  {!portal.implemented && <span className="text-xs text-soft">Soon</span>}
-                </button>
-              );
-            })}
+                  {portal.name}{!portal.implemented && <span className="ml-1 text-xs text-soft">Soon</span>}
+                </SegmentedControlItem>
+              ))}
+            </SegmentedControl>
             {errors.enabled_portals && <p className="w-full text-sm text-brick">{errors.enabled_portals}</p>}
           </div>
         )}
         <Field label="Job keywords" hint="One per line, such as Python Developer">
-          {(p) => <textarea {...p} rows={7} className="field resize-y" {...text("search_queries")} />}
+          {(p) => <TextArea {...p} rows={7} {...text("search_queries")} />}
         </Field>
         <div className="grid content-start gap-x-5 gap-y-4 sm:grid-cols-2">
           <Field label="Cities" hint="Separate with commas. Leave empty to search everywhere." className="sm:col-span-2">
-            {(p) => <input {...p} className="field" {...text("target_locations")} />}
+            {(p) => <TextInput {...p} {...text("target_locations")} />}
           </Field>
           <Field label="Skip companies" hint="Comma-separated, e.g. current employer or consultancies">
-            {(p) => <input {...p} className="field" placeholder="e.g. Acme Staffing, CurrentCo" {...text("excluded_companies")} />}
+            {(p) => <TextInput {...p} placeholder="e.g. Acme Staffing, CurrentCo" {...text("excluded_companies")} />}
           </Field>
           <Field label="Exclude title words" hint="Comma-separated, e.g. intern, contract, sales">
-            {(p) => <input {...p} className="field" placeholder="e.g. intern, unpaid, sales" {...text("excluded_title_words")} />}
+            {(p) => <TextInput {...p} placeholder="e.g. intern, unpaid, sales" {...text("excluded_title_words")} />}
           </Field>
           <Field label="Posted within the last" error={errors.freshness_value}>
             {(p) => (
               <div className="flex gap-2">
-                <input {...p} {...number} {...text("freshness_value")} />
-                <select aria-label="Unit for job freshness" className="field w-28" {...text("freshness_unit")}>
-                  <option value="hours">hours</option>
-                  <option value="days">days</option>
-                </select>
+                <TextInput {...p} {...number} {...text("freshness_value")} />
+                <Choice
+                  aria-label="Unit for job freshness"
+                  className="w-28 shrink-0"
+                  value={form.freshness_unit}
+                  onChange={(unit) => setForm({ ...form, freshness_unit: unit as typeof form.freshness_unit })}
+                  options={[{ value: "hours", label: "hours" }, { value: "days", label: "days" }]}
+                />
               </div>
             )}
           </Field>
-          <Field label="Experience in years" error={errors.experience_years}>{(p) => <input {...p} {...number} {...text("experience_years")} />}</Field>
-          <Field label="Applications per day" error={errors.daily_cap}>{(p) => <input {...p} {...number} {...text("daily_cap")} />}</Field>
-          <Field label="Result pages per keyword" error={errors.max_pages_per_query}>{(p) => <input {...p} {...number} {...text("max_pages_per_query")} />}</Field>
+          <Field label="Experience in years" error={errors.experience_years}>{(p) => <TextInput {...p} {...number} {...text("experience_years")} />}</Field>
+          <Field label="Applications per day" error={errors.daily_cap}>{(p) => <TextInput {...p} {...number} {...text("daily_cap")} />}</Field>
+          <Field label="Result pages per keyword" error={errors.max_pages_per_query}>{(p) => <TextInput {...p} {...number} {...text("max_pages_per_query")} />}</Field>
           <div className="sm:pt-1">
             <Switch label="Only apply to matching jobs" hint="Compares each job with your resume" checked={form.resume_match_filter_enabled} onChange={(on) => setForm({ ...form, resume_match_filter_enabled: on })} />
           </div>
           <Field label="Minimum match, in percent" error={errors.resume_match_threshold}>
-            {(p) => <input {...p} {...number} disabled={!form.resume_match_filter_enabled} className="field disabled:bg-paper disabled:text-soft" {...text("resume_match_threshold")} />}
+            {(p) => <TextInput {...p} {...number} disabled={!form.resume_match_filter_enabled} fieldClassName="disabled:bg-paper disabled:text-soft" {...text("resume_match_threshold")} />}
           </Field>
         </div>
         <details className="rounded-md border border-line bg-paper/60 px-3.5 py-2.5 lg:col-span-2">
           <summary className="cursor-pointer text-sm font-medium text-ink">Advanced portal limits &amp; cross-portal deduplication</summary>
           <div className="mt-3 grid gap-x-5 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
             <Field label="Duplicate window (days)" hint="Skip same company + role on another portal (0 = off)" error={errors.cross_portal_dedupe_days}>
-              {(p) => <input {...p} {...number} {...text("cross_portal_dedupe_days")} />}
+              {(p) => <TextInput {...p} {...number} {...text("cross_portal_dedupe_days")} />}
             </Field>
             {form.enabled_portals.map((pid) => {
               const label = catalogById.get(pid)?.name ?? pid;
               return (
                 <Field key={pid} label={`${label} daily cap`} error={errors[`portal_settings.${pid}.daily_cap`]}>
                   {(p) => (
-                    <input
+                    <TextInput
                       {...p}
                       {...number}
                       value={form.portal_caps[pid] ?? ""}
@@ -189,7 +191,7 @@ export function SearchLimits() {
         </details>
         <div className="flex items-center justify-end gap-4 lg:col-span-2">
           {dirty && <span className="text-soft">You have unsaved changes</span>}
-          <button className="btn btn-primary" disabled={!dirty}>Save search and limits</button>
+          <Button variant="primary" type="submit" disabled={!dirty}>Save search and limits</Button>
         </div>
       </form>
     </Card>

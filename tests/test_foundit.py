@@ -289,7 +289,7 @@ class TestFounditSessionSearchAndRefresh(FounditBrowserTestCase):
                     MAX_DELAY_SECONDS=0.0,
                     SEARCH_QUERIES=["Frontend", "React"],
                     TARGET_LOCATIONS=["Hyderabad"],
-                    SMTP_USER="",
+                    GMAIL_ADDRESS="",
                 ),
             ):
                 automation.run_here(dry_run=False)

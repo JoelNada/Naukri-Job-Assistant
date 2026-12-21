@@ -123,15 +123,14 @@ AI_FALLBACK_MODEL: str = os.getenv("AI_FALLBACK_MODEL", "").strip()
 AI_FALLBACK_BASE_URL: str = os.getenv("AI_FALLBACK_BASE_URL", "").strip()
 RESUME_MATCH_LOCAL_ONLY: bool = False
 
-# Optional Email notification settings
-SMTP_HOST: str = os.getenv("SMTP_HOST", "smtp.gmail.com").strip()
-try:
-    SMTP_PORT: int = int(os.getenv("SMTP_PORT", "587").strip() or "587")
-except ValueError:
-    SMTP_PORT = 587
-SMTP_USER: str = os.getenv("SMTP_USER", "").strip()
-SMTP_PASSWORD: str = os.getenv("SMTP_PASSWORD", "").strip()
-NOTIFY_EMAIL_TO: str = os.getenv("NOTIFY_EMAIL_TO", "").strip()
+# Email summaries go out through the user's own Gmail, connected in Settings (see core/gmail.py).
+# The Google sign-in client is the app creator's, made once in Google Cloud as a "Desktop app" client.
+GOOGLE_OAUTH_CLIENT_ID: str = os.getenv("GOOGLE_OAUTH_CLIENT_ID", "").strip()
+GOOGLE_OAUTH_CLIENT_SECRET: str = os.getenv("GOOGLE_OAUTH_CLIENT_SECRET", "").strip()
+GMAIL_ADDRESS: str = ""
+GMAIL_NAME: str = ""
+EMAIL_SUMMARY_ENABLED: bool = True
+NOTIFY_EMAIL_TO: str = ""
 
 # Optional Telegram notification settings
 TELEGRAM_BOT_TOKEN: str = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
@@ -243,11 +242,12 @@ def get_default_user_config() -> dict[str, Any]:
         "ai_fallback_api_key": AI_FALLBACK_API_KEY,
         "ai_fallback_model": AI_FALLBACK_MODEL,
         "ai_fallback_base_url": AI_FALLBACK_BASE_URL,
-        "smtp_host": SMTP_HOST or "smtp.gmail.com",
-        "smtp_port": int(SMTP_PORT or 587),
-        "smtp_user": SMTP_USER,
-        "smtp_password": SMTP_PASSWORD,
-        "notify_email_to": NOTIFY_EMAIL_TO,
+        "gmail_address": "",
+        "gmail_name": "",
+        "email_summary_enabled": True,
+        "notify_email_to": "",
+        "welcome_sent_to": [],
+        "sign_in_skipped": False,
         "candidate_profile": dict(CANDIDATE_PROFILE),
     }
 
@@ -263,7 +263,7 @@ def apply_user_config(cfg: dict[str, Any]) -> None:
     global RESUME_PATH, GEMINI_API_KEY, GEMINI_MODEL, CANDIDATE_PROFILE
     global AI_FALLBACK_PROVIDER, AI_FALLBACK_API_KEY, AI_FALLBACK_MODEL, AI_FALLBACK_BASE_URL
     global RESUME_MATCH_FILTER_ENABLED, RESUME_MATCH_LOCAL_ONLY, RESUME_MATCH_THRESHOLD
-    global SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, NOTIFY_EMAIL_TO
+    global GMAIL_ADDRESS, GMAIL_NAME, EMAIL_SUMMARY_ENABLED, NOTIFY_EMAIL_TO
 
     if "enabled_portals" in cfg and isinstance(cfg["enabled_portals"], list):
         portals = list(dict.fromkeys(str(p).strip().lower() for p in cfg["enabled_portals"] if str(p).strip()))
@@ -354,14 +354,12 @@ def apply_user_config(cfg: dict[str, Any]) -> None:
         AI_FALLBACK_MODEL = str(cfg["ai_fallback_model"] or "").strip()
     if "ai_fallback_base_url" in cfg:
         AI_FALLBACK_BASE_URL = str(cfg["ai_fallback_base_url"] or "").strip()
-    if "smtp_host" in cfg and str(cfg["smtp_host"] or "").strip():
-        SMTP_HOST = str(cfg["smtp_host"]).strip()
-    if "smtp_port" in cfg:
-        SMTP_PORT = int(cfg["smtp_port"] or 587)
-    if "smtp_user" in cfg:
-        SMTP_USER = str(cfg["smtp_user"] or "").strip()
-    if "smtp_password" in cfg:
-        SMTP_PASSWORD = str(cfg["smtp_password"] or "").strip()
+    if "gmail_address" in cfg:
+        GMAIL_ADDRESS = str(cfg["gmail_address"] or "").strip()
+    if "gmail_name" in cfg:
+        GMAIL_NAME = str(cfg["gmail_name"] or "").strip()
+    if "email_summary_enabled" in cfg:
+        EMAIL_SUMMARY_ENABLED = bool(cfg["email_summary_enabled"])
     if "notify_email_to" in cfg:
         NOTIFY_EMAIL_TO = str(cfg["notify_email_to"] or "").strip()
     if "candidate_profile" in cfg and isinstance(cfg["candidate_profile"], dict):
@@ -405,6 +403,9 @@ def _migrate_plaintext_secrets(stored: dict[str, Any]) -> None:
         logger.info("Moved saved keys and passwords into the system credential store.")
 
 
+LEGACY_SMTP_KEYS = ("smtp_host", "smtp_port", "smtp_user", "smtp_password")
+
+
 def load_user_config() -> dict[str, Any]:
     """Load user_config.json if present, apply it to globals, and return the merged dict.
 
@@ -418,7 +419,8 @@ def load_user_config() -> dict[str, Any]:
             stored = json.loads(retry_if_busy(lambda: USER_CONFIG_FILE.read_text(encoding="utf-8")))
             if not isinstance(stored, dict):
                 raise ValueError("settings file is not a JSON object")
-            merged = {**cfg, **stored}
+            # Mail-server settings from before Gmail was built in are no longer used.
+            merged = {**cfg, **{k: v for k, v in stored.items() if k not in LEGACY_SMTP_KEYS}}
             if "freshness_days" in stored and "freshness_value" not in stored:
                 # Saved before hours were supported: keep the user's choice, not the new default.
                 merged.update(freshness_unit="days", freshness_value=stored["freshness_days"])
@@ -449,7 +451,6 @@ def save_user_config(cfg: dict[str, Any]) -> bool:
     current = {
         "gemini_api_key": GEMINI_API_KEY,
         "ai_fallback_api_key": AI_FALLBACK_API_KEY,
-        "smtp_password": SMTP_PASSWORD,
     }
     apply_user_config(cfg)
     stored_ok = True

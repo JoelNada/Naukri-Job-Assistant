@@ -1,20 +1,19 @@
-"""Structured file logging and optional Email / Telegram summary notifications."""
+"""Structured file logging and the run summaries: an email through the user's Gmail, and optional Telegram."""
 
 from __future__ import annotations
 
 import html
 import logging
-import smtplib
-import ssl
 import sys
 import time
 from datetime import date
-from email.message import EmailMessage
 from typing import Sequence
 
 import requests
 
 import config
+from core import email_templates, gmail
+from core.updates import UpdateChecker
 
 logger = logging.getLogger(__name__)
 
@@ -55,23 +54,39 @@ def setup_logging(*, verbose: bool = False) -> logging.Logger:
     return root
 
 
-def _send_email(subject: str, body: str, html_body: str | None = None) -> None:
-    if not (config.SMTP_USER and config.SMTP_PASSWORD and config.NOTIFY_EMAIL_TO):
-        return
+def recipient() -> str:
+    """Summaries go to the chosen address, or to the connected Gmail itself."""
+    return config.NOTIFY_EMAIL_TO or config.GMAIL_ADDRESS
 
-    msg = EmailMessage()
-    msg["From"] = config.SMTP_USER
-    msg["To"] = config.NOTIFY_EMAIL_TO
-    msg["Subject"] = subject
-    msg.set_content(body)
-    if html_body:
-        msg.add_alternative(html_body, subtype="html")
 
-    with smtplib.SMTP(config.SMTP_HOST, config.SMTP_PORT, timeout=20) as smtp:
-        smtp.starttls(context=ssl.create_default_context())
-        smtp.login(config.SMTP_USER, config.SMTP_PASSWORD)
-        smtp.send_message(msg)
-    logger.info("Sent summary email to %s", config.NOTIFY_EMAIL_TO)
+def _newer_release() -> dict | None:
+    """Ask GitHub whether a newer version is out, so the summary can say so. Never stops the email."""
+    try:
+        return UpdateChecker().check()
+    except Exception as exc:
+        logger.info("Skipped the update notice: %s", exc)
+        return None
+
+
+def send_daily_summary(today_jobs: Sequence[dict], *, test: bool = False) -> str:
+    """Email today's applications through the connected Gmail. Returns the address it went to."""
+    context = email_templates.summary_context(today_jobs, update=_newer_release())
+    subject = ("Test: " if test else "") + email_templates.summary_subject(context)
+    to = recipient()
+    html = email_templates.render_summary(context)
+    gmail.send(to=to, subject=subject, html=html, text=email_templates.summary_text(context), images=email_templates.pictures_for(html))
+    return to
+
+
+def send_welcome(address: str, name: str) -> None:
+    html = email_templates.render_welcome(name, address)
+    gmail.send(
+        to=address,
+        subject="Welcome to Naukri Job Assistant",
+        html=html,
+        text=f"Welcome, {name or 'there'}. Gmail is connected, so a summary of each day's applications will arrive here after every run.",
+        images=email_templates.pictures_for(html),
+    )
 
 
 def _send_telegram(subject: str, body: str) -> None:
@@ -88,12 +103,23 @@ def _send_telegram(subject: str, body: str) -> None:
     logger.info("Sent Telegram notification to chat %s", config.TELEGRAM_CHAT_ID)
 
 
-def send_summary_notification(subject: str, body: str, html_body: str | None = None) -> None:
-    """Dispatch configured Email and/or Telegram notifications without raising on failure."""
-    try:
-        _send_email(subject, body, html_body=html_body)
-    except Exception as exc:
-        logger.warning("Email notification failed: %s", exc)
+def send_problem_email(subject: str, body: str) -> None:
+    """A short plain email, such as a daily run that could not finish, so the user hears of it."""
+    paragraphs = "".join(f"<p>{html.escape(line)}</p>" for line in body.splitlines() if line.strip())
+    gmail.send(to=recipient(), subject=subject, html=f"<!doctype html><html><body>{paragraphs}</body></html>", text=body)
+
+
+def send_summary_notification(subject: str, body: str, today_jobs: Sequence[dict] | None = None, *, problem: bool = False) -> None:
+    """Send the Gmail summary (or, with problem=True, a short note) when Gmail is connected and switched on, and
+    Telegram, without raising on failure."""
+    if (today_jobs is not None or problem) and config.EMAIL_SUMMARY_ENABLED and gmail.is_connected():
+        try:
+            if problem:
+                send_problem_email(subject, body)
+            else:
+                send_daily_summary(today_jobs or [])
+        except Exception as exc:
+            logger.warning("Summary email failed: %s", exc)
 
     try:
         _send_telegram(subject, body)

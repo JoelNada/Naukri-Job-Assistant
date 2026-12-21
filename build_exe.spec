@@ -1,6 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 """PyInstaller spec for Naukri Job Search & Application Assistant (no bundled Chromium, no personal data)."""
 
+import os
 import sys
 
 from PyInstaller.utils.hooks import collect_all
@@ -9,6 +10,9 @@ playwright_datas, playwright_binaries, playwright_hidden = collect_all("playwrig
 keyring_datas, keyring_binaries, keyring_hidden = collect_all("keyring")
 genai_datas, genai_binaries, genai_hidden = collect_all("google.genai")
 pypdf_datas, pypdf_binaries, pypdf_hidden = collect_all("pypdf")
+jinja_datas, jinja_binaries, jinja_hidden = collect_all("jinja2")
+# The Google sign-in client for "Connect Gmail". Kept out of git; without it the button explains it is not set up.
+gmail_client = [("assets/google_oauth_client.json", "assets")] if os.path.exists("assets/google_oauth_client.json") else []
 
 if sys.platform == "win32":
     system_hidden = ["keyring.backends.Windows", "clr"]
@@ -19,9 +23,10 @@ a = Analysis(
     ["gui_app.py"],
     pathex=[],
     binaries=playwright_binaries + keyring_binaries + genai_binaries + pypdf_binaries,
-    datas=playwright_datas + keyring_datas + genai_datas + pypdf_datas + [
+    datas=gmail_client + jinja_datas + playwright_datas + keyring_datas + genai_datas + pypdf_datas + [
         ("assets/app_icon.ico", "assets"),
         ("assets/app_icon.png", "assets"),
+        ("assets/emails", "assets/emails"),
         ("ui/dist/index.html", "ui/dist"),
         ("VERSION", "."),
     ],

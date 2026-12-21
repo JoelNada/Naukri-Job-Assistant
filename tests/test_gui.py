@@ -17,7 +17,7 @@ from playwright.sync_api import expect, sync_playwright
 
 import config
 import gui_app
-from core import runner
+from core import admins, runner
 from core.applier import ApplyOutcome
 from core.browser import find_local_browser_executable
 from core.insights import build_insights
@@ -36,7 +36,7 @@ class AppTestCase(unittest.TestCase):
         for path in (config.APPLIED_JOBS_FILE, config.USER_CONFIG_FILE):
             path.unlink(missing_ok=True)
             self.addCleanup(path.unlink, missing_ok=True)
-        settings = {"last_seen_version": APP_VERSION, "dry_run": True, "daily_cap": 2, "search_queries": ["Dev"], "resume_match_filter_enabled": False}
+        settings = {"last_seen_version": APP_VERSION, "sign_in_skipped": True, "dry_run": True, "daily_cap": 2, "search_queries": ["Dev"], "resume_match_filter_enabled": False}
         config.save_user_config({**config.get_default_user_config(), **settings})
         original = config.apply_user_config
 
@@ -252,22 +252,36 @@ class TestJobs(AppTestCase):
 
 class TestSettings(AppTestCase):
     def test_invalid_numbers_are_refused_not_replaced(self) -> None:
-        for key, bad in [("daily_cap", "abc"), ("daily_cap", "²"), ("smtp_port", "99999"), ("experience_years", "-3"), ("freshness_value", "")]:
+        for key, bad in [("daily_cap", "abc"), ("daily_cap", "²"), ("notify_email_to", "not an address"), ("experience_years", "-3"), ("freshness_value", "")]:
             with self.subTest(key=key, bad=bad):
                 reply = self.api.save_settings({key: bad, "gemini_model": "changed"})
                 self.assertEqual(list(reply["fields"]), [key])
         self.assertNotEqual(self.call("get_settings")["gemini_model"], "changed", "nothing is saved when one value is wrong")
 
     def test_secrets_are_never_sent_to_the_page(self) -> None:
-        self.call("save_settings", {"gemini_api_key": "FAKE-KEY", "smtp_password": "FAKE-PASS"})
+        self.call("save_settings", {"gemini_api_key": "FAKE-KEY"})
         self.call("save_settings", {"daily_cap": 9})
         everything = json.dumps([getattr(self.api, name)() for name in ("get_settings", "get_status", "get_data", "get_log")])
         self.assertNotIn("FAKE", everything)
         self.assertEqual(
             self.call("get_settings")["secrets_saved"],
-            {"gemini_api_key": True, "ai_fallback_api_key": False, "smtp_password": True},
+            {"gemini_api_key": True, "ai_fallback_api_key": False},
         )
         self.assertEqual(config.GEMINI_API_KEY, "FAKE-KEY", "saving other settings keeps the key")
+
+    def test_connecting_gmail_sends_one_welcome_and_test_emails_need_it(self) -> None:
+        self.assertIn("Connect Gmail first", self.api.send_test_email()["error"])
+        with (
+            patch.object(gui_app.gmail, "connect", return_value=("me@gmail.com", "Asha")),
+            patch.object(gui_app, "send_welcome") as welcome,
+        ):
+            view = self.call("connect_gmail")
+            self.call("connect_gmail")
+        self.assertEqual(view["gmail"]["address"], "me@gmail.com")
+        welcome.assert_called_once_with("me@gmail.com", "Asha")
+        with patch.object(gui_app.gmail, "disconnect") as disconnect:
+            self.assertEqual(self.call("disconnect_gmail")["gmail"]["address"], "")
+        disconnect.assert_called_once()
 
     def test_autofill_keeps_details_the_resume_does_not_mention(self) -> None:
         self.call("save_settings", {"resume_path": __file__, "gemini_api_key": "FAKE", "candidate_profile": {"full_name": "Asha", "expected_ctc": "12 LPA"}})
@@ -400,6 +414,41 @@ class TestInterface(AppTestCase):
             expect(self.page.get_by_role("heading", level=1)).to_be_visible()
         expect(self.page.get_by_role("heading", name="Search & limits")).to_be_visible()
 
+    def test_admin_dashboard_opens_only_for_app_builders(self) -> None:
+        self.open()
+        expect(self.page.get_by_role("button", name="Admin")).to_have_count(0)
+        with (
+            patch.dict(admins.ADMINS, {"Builder": admins.fingerprint("me@gmail.com")}),
+            patch.object(gui_app.gmail, "connect", return_value=("me@gmail.com", "Asha")),
+            patch.object(gui_app, "send_welcome"),
+        ):
+            self.call("connect_gmail")
+            self.open()
+            self.click("Admin")
+        expect(self.page.get_by_role("heading", name="Admin dashboard")).to_be_visible()
+        expect(self.page.get_by_text("These are sample numbers")).to_be_visible()
+        self.click("Back to app")
+        expect(self.page.get_by_role("button", name="Admin")).to_be_visible()
+
+    def test_first_start_asks_to_sign_in_and_can_be_skipped(self) -> None:
+        self.call("save_settings", {"sign_in_skipped": False})
+        # Without the creator's Google sign-in set up, Gmail cannot be connected, so no sign-in screen.
+        with patch.object(gui_app.gmail, "is_available", return_value=False):
+            self.page.goto(PAGE.as_uri())
+            expect(self.page.get_by_role("heading", level=1)).to_be_visible()
+            expect(self.page.get_by_role("button", name="Continue with Google")).to_have_count(0)
+        self.enterContext(patch.object(gui_app.gmail, "is_available", return_value=True))
+        self.page.goto(PAGE.as_uri())
+        expect(self.page.get_by_role("button", name="Continue with Google")).to_be_visible()
+        with patch.object(gui_app.gmail, "connect", side_effect=gui_app.gmail.GmailError("Google did not give permission, so Gmail was not connected.")):
+            self.click("Continue with Google")
+            expect(self.page.get_by_text("Google did not give permission")).to_be_visible()
+        self.click("Continue without signing in")
+        expect(self.page.get_by_role("heading", level=1)).to_be_visible()
+        self.page.reload()
+        expect(self.page.get_by_role("heading", level=1)).to_be_visible()
+        expect(self.page.get_by_role("button", name="Continue with Google")).to_have_count(0)
+
     def test_tour_visits_every_change_and_is_shown_once(self) -> None:
         self.api._upgraded_from = "1.0.0"
         self.open()
@@ -408,8 +457,14 @@ class TestInterface(AppTestCase):
         tour = self.page.get_by_role("dialog")
         for step in range(1, 9):
             expect(tour.get_by_text(f"{step} of 8")).to_be_visible()
-            self.page.wait_for_timeout(700)
-            # The highlight must sit on a real section, and the top bar must stay in place.
+            # The highlight must sit on a real section, and the top bar must stay in place. It glides
+            # there, so give it a moment on a busy machine.
+            for _ in range(30):
+                self.page.wait_for_timeout(100)
+                light, card = (self.page.locator(name).bounding_box() for name in (".tour-light", ".tour-card"))
+                if light and light["width"] > 100:
+                    break
+            self.page.wait_for_timeout(400)
             light, card = (self.page.locator(name).bounding_box() for name in (".tour-light", ".tour-card"))
             self.assertGreater(light["width"], 100, step)
             self.assertEqual(self.page.locator("header").first.bounding_box()["y"], 0, step)
@@ -443,13 +498,26 @@ class TestInterface(AppTestCase):
         self.page.get_by_role("button", name="go to dashboard").click()
         expect(self.page.get_by_role("heading", name="Automation control")).to_be_visible()
 
-    def test_sidebar_expands_and_is_remembered(self) -> None:
+    def test_sidebar_opens_on_hover_and_closes_after_a_pick(self) -> None:
         self.open()
-        self.click("Expand sidebar")
-        expect(self.page.get_by_role("button", name="Collapse sidebar")).to_be_visible()
-        self.page.wait_for_timeout(200)
-        self.open()
-        expect(self.page.get_by_role("button", name="Collapse sidebar")).to_be_visible()
+        label = self.page.locator("aside").get_by_text("Applications", exact=True)
+        expect(self.page.get_by_role("button", name="Collapse sidebar")).to_have_count(0)
+        expect(label).to_have_css("opacity", "0")
+        self.page.locator("aside").hover()
+        expect(label).to_have_css("opacity", "1")
+        self.page.locator("aside").get_by_role("button", name="Applications", exact=True).click()
+        # Picking a page closes it even while the pointer is still on it.
+        self.page.wait_for_timeout(400)
+        expect(label).to_have_css("opacity", "0")
+        self.page.locator("aside").get_by_role("button", name="Automation", exact=True).click()
+        self.page.wait_for_timeout(400)
+        expect(label).to_have_css("opacity", "0")
+        self.page.mouse.move(900, 450)
+        expect(label).to_have_css("opacity", "0")
+        # Keyboard users get the labels too.
+        self.page.locator("aside").get_by_role("button", name="Dashboard", exact=True).focus()
+        self.page.keyboard.press("Tab")
+        expect(label).to_have_css("opacity", "1")
 
     def test_live_run_needs_confirmation(self) -> None:
         self.call("save_settings", {"dry_run": False})
@@ -491,6 +559,7 @@ class TestInterface(AppTestCase):
         dialog.get_by_label("Job title").fill("<b>Tester</b>")
         dialog.get_by_label("Company").fill("Globex")
         dialog.get_by_role("button", name="Add application").click()
+        expect(self.page.get_by_text("Application added")).to_be_visible()
         self.page.get_by_role("button", name="Actions for <b>Tester</b> at Globex").click()
         self.click("Schedule interview")
         self.page.get_by_label("Date and time").fill("2035-01-02T10:30")
@@ -502,7 +571,7 @@ class TestInterface(AppTestCase):
     def test_saved_key_is_not_shown_and_can_be_removed(self) -> None:
         self.call("save_settings", {"gemini_api_key": "FAKE"})
         self.open()
-        self.click("Your profile")
+        self.page.get_by_label("Sidebar").get_by_role("button", name="Settings").click()
         expect(self.page.get_by_label("API key")).to_have_value("")
         self.click("Remove saved key")
         expect(self.page.get_by_text("Create a key in Google AI Studio")).to_be_visible()
@@ -517,13 +586,62 @@ class TestInterface(AppTestCase):
             }  # fmt: skip
         tracker.save()
         start = time.monotonic()
-        self.open()
+        # Loading 3000 jobs through the test bridge takes a few seconds: the budget is the 8 s below.
+        self.page.goto(PAGE.as_uri())
+        expect(self.page.get_by_role("heading", level=1)).to_be_visible(timeout=8000)
         self.page.keyboard.press("Control+k")
         self.page.keyboard.type("dev 2999")
         self.page.keyboard.press("Enter")
         expect(self.page.get_by_role("heading", name="1 job", exact=True)).to_be_visible()
         expect(self.page.get_by_role("cell", name="72%")).to_be_visible()
         self.assertLess(time.monotonic() - start, 8)
+
+    def test_dropdown_in_a_dialog_works_by_mouse_and_keyboard(self) -> None:
+        self.open()
+        self.click("Add application")
+        dialog = self.page.get_by_role("dialog")
+        dialog.get_by_label("Job title").fill("Tester")
+        dialog.get_by_label("Company").fill("Globex")
+        stage = dialog.get_by_role("button", name="Stage")
+        stage.click()
+        self.page.get_by_role("option", name="Under review").click()
+        expect(stage).to_contain_text("Under review")
+        expect(dialog).to_be_visible()
+        stage.focus()
+        self.page.keyboard.press("ArrowDown")
+        expect(self.page.get_by_role("listbox")).to_be_focused()
+        self.page.keyboard.press("ArrowDown")
+        self.page.keyboard.press("Enter")
+        expect(stage).to_contain_text("Interview")
+        # Escape closes only the menu, not the dialog.
+        stage.press("ArrowDown")
+        self.page.keyboard.press("Escape")
+        expect(self.page.get_by_role("listbox")).to_have_count(0)
+        expect(dialog).to_be_visible()
+        dialog.get_by_role("button", name="Add application").click()
+        expect(self.page.get_by_text("Application added")).to_be_visible()
+        self.assertEqual(next(j for j in JobTracker().data["jobs"].values() if j.get("title") == "Tester")["stage"], "interview")
+
+    def test_job_table_sorts_pages_and_changes_status_from_its_dropdown(self) -> None:
+        tracker = JobTracker()
+        for i in range(30):
+            tracker.data["jobs"][str(i)] = {
+                "job_id": str(i), "title": f"Dev {i:02d}", "company": "Acme", "url": "https://www.naukri.com/x", "query": "q",
+                "status": "applied", "reason": f"[{50 + i}% Match] ok", "timestamp": "2026-01-02T10:00:00",
+            }  # fmt: skip
+        tracker.save()
+        self.open()
+        self.page.locator("aside").get_by_role("button", name="Applications", exact=True).click()
+        jobs = self.page.get_by_role("table", name="Jobs")
+        expect(self.page.get_by_text("1–25 of 30")).to_be_visible()
+        self.page.get_by_role("button", name="Match").click()
+        expect(jobs.get_by_role("row").nth(1)).to_contain_text("79%")
+        self.click("Next page")
+        expect(self.page.get_by_text("26–30 of 30")).to_be_visible()
+        self.page.get_by_role("button", name="Status of Dev 00 at Acme").click()
+        self.page.get_by_role("option", name="Interview").click()
+        expect(self.page.get_by_text("Moved to Interview")).to_be_visible()
+        self.assertEqual(JobTracker().get_job("0")["stage"], "interview")
 
 
 if __name__ == "__main__":

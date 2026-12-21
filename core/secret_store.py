@@ -11,7 +11,10 @@ logger = logging.getLogger(__name__)
 
 SERVICE_NAME = "NaukriJobAssistant"
 STORE_NAME = "Windows Credential Manager" if sys.platform == "win32" else "your system keyring"
-SECRET_KEYS = ("gemini_api_key", "ai_fallback_api_key", "smtp_password")
+# Secrets the Settings page can save. The Gmail sign-in token is kept by core/gmail.py and never passes
+# through the interface.
+SECRET_KEYS = ("gemini_api_key", "ai_fallback_api_key")
+GMAIL_TOKEN_KEY = "gmail_refresh_token"
 
 
 def get_secret(name: str) -> str:

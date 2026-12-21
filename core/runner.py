@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import html
 import logging
 import random
 import re
@@ -731,29 +730,18 @@ class AutomationRunner:
                 raise SiteBlockedError(BLOCKED_RUN_MESSAGE)
             raise SiteBlockedError(f"{portal_display_name(job.platform)} is refusing access, so that portal was stopped. Wait a while before trying again.")
 
-    @staticmethod
-    def _send_summary(processed: list[tuple[JobListing, str]], counts: Counter[str], scanned: int, dry_run: bool) -> None:
-        email = config.SMTP_USER and config.SMTP_PASSWORD and config.NOTIFY_EMAIL_TO
-        if not (email or (config.TELEGRAM_BOT_TOKEN and config.TELEGRAM_CHAT_ID)):
-            return
+    def _send_summary(self, processed: list[tuple[JobListing, str]], counts: Counter[str], scanned: int, dry_run: bool) -> None:
+        """Email the whole day's applications after a live run; Telegram gets this run's counts after any run."""
         lines = [f"Date: {datetime.now():%Y-%m-%d %H:%M}", f"Mode: {'Dry run' if dry_run else 'Live apply'}", f"Jobs scanned: {scanned}"]
         lines += [f"{status_label(status)}: {count}" for status, count in counts.most_common()]
         body = "\n".join(lines)
-        html_body = f"<p>{'<br>'.join(html.escape(line) for line in lines)}</p>"
         for status, heading in (("applied", "Applied"), ("unconfirmed", "Not confirmed, please check on the portal")):
             jobs = [job for job, outcome in processed if outcome == status]
             if jobs:
                 body += f"\n\n{heading}:\n" + "\n".join(f"- [{portal_display_name(j.platform)}] {j.title} @ {j.company} ({j.url})" for j in jobs)
-                items = "".join(
-                    f'<li>[{html.escape(portal_display_name(j.platform))}] {html.escape(j.title)} @ {html.escape(j.company)}: <a href="{html.escape(j.url, quote=True)}">Job link</a></li>'
-                    for j in jobs
-                )
-                html_body += f"<p><strong>{heading}</strong></p><ul>{items}</ul>"
         external = [(f"[{portal_display_name(job.platform)}] {job.title}", job.company, job.url) for job, outcome in processed if outcome == "skipped_external"]
-        plain_skipped, html_skipped = build_skipped_external_sections(external)
-        subject = (
-            f"Job Assistant dry run: {counts['dry_run']} ready"
-            if dry_run
-            else f"Job Assistant run summary: {counts['applied']} applied"
-        )
-        send_summary_notification(subject, body + plain_skipped, html_body=html_body + html_skipped)
+        plain_skipped, _ = build_skipped_external_sections(external)
+        subject = f"Job Assistant dry run: {counts['dry_run']} ready" if dry_run else f"Job Assistant run summary: {counts['applied']} applied"
+        # The email covers everything applied to today (all runs, all portals); dry runs send none.
+        today = None if dry_run else [j for j in self.tracker.get_jobs_by_day(status=None) if not j.get("manual") and j.get("status") != "dry_run"]
+        send_summary_notification(subject, body + plain_skipped, today_jobs=today)

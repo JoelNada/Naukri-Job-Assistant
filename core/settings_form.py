@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import config
+from core import admins, gmail
 from core.portals.registry import is_implemented_portal, list_portal_catalog
 from core.schedule import is_time
 from core.secret_store import SECRET_KEYS
@@ -15,7 +17,6 @@ NUMBERS: dict[str, tuple[str, int, int]] = {
     "max_pages_per_query": ("Pages per keyword", 1, 20),
     "daily_cap": ("Daily limit", 1, 200),
     "resume_match_threshold": ("Minimum match", 0, 100),
-    "smtp_port": ("Mail server port", 1, 65535),
     "cross_portal_dedupe_days": ("Cross-portal duplicate window", 0, 365),
 }
 SWITCHES = (
@@ -27,6 +28,8 @@ SWITCHES = (
     "sidebar_expanded",
     "schedule_enabled",
     "schedule_live",
+    "email_summary_enabled",
+    "sign_in_skipped",
 )
 LISTS = ("search_queries", "target_locations", "excluded_companies", "excluded_title_words")
 TEXTS = (
@@ -35,8 +38,6 @@ TEXTS = (
     "ai_fallback_provider",
     "ai_fallback_model",
     "ai_fallback_base_url",
-    "smtp_host",
-    "smtp_user",
     "notify_email_to",
     "schedule_time",
 )
@@ -71,7 +72,15 @@ def settings_view(cfg: dict[str, Any]) -> dict[str, Any]:
     view.setdefault("ai_fallback_provider", "none")
     view.setdefault("ai_fallback_model", "")
     view.setdefault("ai_fallback_base_url", "")
+    view["gmail"] = {
+        "available": gmail.is_available(),
+        "address": str(cfg.get("gmail_address") or ""),
+        "name": str(cfg.get("gmail_name") or ""),
+    }
+    # Shows the Admin button. The dashboard's data is guarded again by Supabase.
+    view["is_admin"] = admins.is_admin(view["gmail"]["address"])
     view.setdefault("sidebar_expanded", False)
+    view.setdefault("sign_in_skipped", False)
     return view
 
 
@@ -202,6 +211,9 @@ def merge_settings(cfg: dict[str, Any], changes: dict[str, Any]) -> dict[str, An
     if not is_time(str(merged.get("schedule_time", "10:00"))):
         errors["schedule_time"] = "Enter the time as hours and minutes, for example 10:00."
 
+    address = merged.get("notify_email_to") or ""
+    if address and not re.fullmatch(r"[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+", address):
+        errors["notify_email_to"] = "Enter one email address, like name@gmail.com."
     if errors:
         raise SettingsError(errors)
     merged["freshness_days"] = merged["freshness_value"] if unit == "days" else (merged["freshness_value"] + 23) // 24

@@ -61,7 +61,7 @@ def run_once(
 def _failed(message: str, code: int) -> int:
     """Nobody is watching a background run, so say what went wrong by email or Telegram too, when set up."""
     logger.error("%s", message)
-    send_summary_notification("Naukri Job Assistant: the run did not finish", message)
+    send_summary_notification("Naukri Job Assistant: the run did not finish", message, problem=True)
     return code
 
 

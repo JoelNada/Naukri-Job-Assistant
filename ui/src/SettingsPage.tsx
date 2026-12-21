@@ -1,8 +1,10 @@
-import { Sparkles } from "lucide-react";
+import { Mail, Send, Sparkles } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, ApiError, type Settings } from "./api";
-import { Card, Field, Switch } from "./components";
-import { useHighlight } from "./motion";
+import { LinkButton } from "@/components/base/buttons/link-button";
+import { Tab, TabList, TabPanel, Tabs } from "@/components/base/tabs/tabs";
+import { Card, Field, Switch, Tag } from "./components";
+import { Button, Choice, TextArea, TextInput } from "./kit";
 import { PageHead } from "./pages";
 import { useStore } from "./store";
 
@@ -31,41 +33,24 @@ export function SettingsPage() {
     await act(api.checkForUpdates, (text) => text);
     setChecking(false);
   };
-  const { menu, highlight } = useHighlight<HTMLDivElement>(tab);
-  const tabs = [["profile", "Profile & Gemini AI"], ["email", "Email notifications"]] as const;
+  const tabs = [["profile", "Profile & Gemini AI"], ["email", "Email"]] as const;
   return (
     <div className="mx-auto max-w-4xl">
       <PageHead title="Settings" note={`Saved on this computer. Keys and passwords are kept in ${info.secretStore}.`}>
         <span className="text-soft">Version {info.version}</span>
-        <button type="button" className="btn" onClick={startTour}>What's new</button>
-        <button type="button" className="btn" disabled={checking} onClick={() => void check()}>{checking ? "Checking" : "Check for updates"}</button>
+        <Button variant="secondary" type="button" onClick={startTour}>What's new</Button>
+        <Button variant="secondary" type="button" disabled={checking} onClick={() => void check()}>{checking ? "Checking" : "Check for updates"}</Button>
       </PageHead>
-      <div ref={menu} role="tablist" aria-label="Settings sections" data-rise data-tour="settings" className="relative mb-4 flex gap-6 border-b border-line">
-        <span ref={highlight} aria-hidden className="highlight border-b-2 border-brand" />
-        {tabs.map(([id, label]) => (
-          <button
-            key={id}
-            id={`tab-${id}`}
-            role="tab"
-            aria-selected={tab === id}
-            aria-controls={`panel-${id}`}
-            tabIndex={tab === id ? 0 : -1}
-            onClick={() => setTab(id)}
-            onKeyDown={(event) => {
-              if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-              const other = id === "profile" ? "email" : "profile";
-              setTab(other);
-              document.getElementById(`tab-${other}`)!.focus();
-            }}
-            className={`relative -mb-px pb-2.5 text-base font-medium ${tab === id ? "text-ink" : "text-soft hover:text-ink"}`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-      {/* Both stay mounted, so switching tabs does not lose what was typed. */}
-      <div id="panel-profile" role="tabpanel" aria-labelledby="tab-profile" hidden={tab !== "profile"}><ProfileSettings /></div>
-      <div id="panel-email" role="tabpanel" aria-labelledby="tab-email" hidden={tab !== "email"}><EmailSettings /></div>
+      <Tabs selectedKey={tab} onSelectionChange={(key) => setTab(key as typeof tab)} className="gap-0">
+        <div data-rise data-tour="settings" className="mb-4">
+          <TabList aria-label="Settings sections">
+            {tabs.map(([id, label]) => <Tab key={id} id={id} className="text-base">{label}</Tab>)}
+          </TabList>
+        </div>
+        {/* Both stay mounted, so switching tabs does not lose what was typed. */}
+        <TabPanel id="profile" shouldForceMount className="data-[inert]:hidden"><ProfileSettings /></TabPanel>
+        <TabPanel id="email" shouldForceMount className="data-[inert]:hidden"><EmailSettings /></TabPanel>
+      </Tabs>
     </div>
   );
 }
@@ -97,7 +82,7 @@ function useSettingsForm(pick: (s: Settings) => Record<string, string>, toChange
 }
 
 interface SecretProps {
-  name: "gemini_api_key" | "ai_fallback_api_key" | "smtp_password";
+  name: "gemini_api_key" | "ai_fallback_api_key";
   label: string;
   hint?: string;
   bind: object;
@@ -108,12 +93,12 @@ function SecretField({ name, label, hint, bind }: SecretProps) {
   return (
     <div>
       <Field label={label} hint={saved ? "Saved. Type a new one to replace it." : hint}>
-        {(p) => <input {...p} {...bind} type="password" autoComplete="off" placeholder={saved ? "••••••••••••" : ""} className="field" />}
+        {(p) => <TextInput {...p} {...bind} type="password" autoComplete="off" placeholder={saved ? "••••••••••••" : ""} />}
       </Field>
       {saved && (
-        <button type="button" className="link mt-1 text-sm" onClick={() => void act(async () => setSettings(await api.saveSettings({ [name]: "" })), "Removed")}>
-          Remove saved {name === "smtp_password" ? "password" : "key"}
-        </button>
+        <LinkButton size="small" className="mt-1 self-start" onClick={() => void act(async () => setSettings(await api.saveSettings({ [name]: "" })), "Removed")}>
+          Remove saved key
+        </LinkButton>
       )}
     </div>
   );
@@ -185,7 +170,7 @@ function ProfileSettings() {
         <div className="space-y-4">
           <div className="grid gap-4 sm:grid-cols-[1.6fr_1fr]">
             <SecretField name="gemini_api_key" label="API key" hint="Create a key in Google AI Studio and paste it here." bind={bind("gemini_api_key")} />
-            <Field label="Model">{(p) => <select {...p} {...bind("gemini_model")} className="field">{models.map((m) => <option key={m}>{m}</option>)}</select>}</Field>
+            <Field label="Model">{(p) => <Choice {...p} value={bind("gemini_model").value} onChange={(value) => bind("gemini_model").onChange({ target: { value } })} options={models.map((m) => ({ value: m, label: m }))} />}</Field>
           </div>
           <div className="border-t border-line pt-4">
             <Switch
@@ -203,21 +188,17 @@ function ProfileSettings() {
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Provider" error={errors.ai_fallback_provider}>
                 {(p) => (
-                  <select
+                  <Choice
                     {...p}
                     value={form.ai_fallback_provider || "none"}
-                    onChange={(event) => onProviderChange(event.target.value)}
-                    className="field"
-                  >
-                    {providers.map((item) => (
-                      <option key={item.id} value={item.id}>{item.label}</option>
-                    ))}
-                  </select>
+                    onChange={onProviderChange}
+                    options={providers.map((item) => ({ value: item.id, label: item.label }))}
+                  />
                 )}
               </Field>
               {form.ai_fallback_provider && form.ai_fallback_provider !== "none" && (
                 <Field label="Backup model" hint={selectedProvider?.default_model ? `Default: ${selectedProvider.default_model}` : undefined}>
-                  {(p) => <input {...p} {...bind("ai_fallback_model")} placeholder={selectedProvider?.default_model || "Model name"} className="field" />}
+                  {(p) => <TextInput {...p} {...bind("ai_fallback_model")} placeholder={selectedProvider?.default_model || "Model name"} />}
                 </Field>
               )}
               {form.ai_fallback_provider && form.ai_fallback_provider !== "none" && selectedProvider?.needs_key !== false && (
@@ -230,7 +211,7 @@ function ProfileSettings() {
               )}
               {(form.ai_fallback_provider === "custom" || form.ai_fallback_provider === "ollama") && (
                 <Field label="API base URL" hint="OpenAI-compatible /v1 endpoint">
-                  {(p) => <input {...p} {...bind("ai_fallback_base_url")} placeholder={selectedProvider?.base_url || "https://.../v1"} className="field" />}
+                  {(p) => <TextInput {...p} {...bind("ai_fallback_base_url")} placeholder={selectedProvider?.base_url || "https://.../v1"} />}
                 </Field>
               )}
             </div>
@@ -240,22 +221,21 @@ function ProfileSettings() {
       <Card title="Resume" note="PDF, Word or text file">
         <div className="flex flex-wrap items-center gap-2.5">
           <p className="min-w-0 flex-1 truncate" title={settings.resume_path}>{status.setup.resume ?? <span className="text-soft">No file chosen</span>}</p>
-          <button type="button" className="btn" onClick={() => void chooseResume()}>Choose file</button>
-          <button type="button" className="btn" disabled={filling} onClick={() => void autofill()}>
-            <Sparkles aria-hidden className="size-4" />{filling ? "Reading your resume" : "Fill in from resume"}
-          </button>
+          <Button variant="secondary" type="button" onClick={() => void chooseResume()}>Choose file</Button>
+          <Button variant="secondary" leadingIcon={Sparkles} type="button" disabled={filling} onClick={() => void autofill()}>{filling ? "Reading your resume" : "Fill in from resume"}
+          </Button>
         </div>
       </Card>
       <Card title="Your details" note="Used to answer recruiters' questions. Jobs asking for something left blank here may be skipped.">
         <div className="grid gap-4 sm:grid-cols-2">
           {PROFILE.map(([key, label, example]) => (
-            <Field key={key} label={label}>{(p) => <input {...p} {...bind(key)} placeholder={example && `For example, ${example}`} className="field" />}</Field>
+            <Field key={key} label={label}>{(p) => <TextInput {...p} {...bind(key)} placeholder={example && `For example, ${example}`} />}</Field>
           ))}
           <Field label="Skip duplicates across portals (days)" hint="0 turns off cross-portal duplicate skipping" error={errors.cross_portal_dedupe_days}>
-            {(p) => <input {...p} inputMode="numeric" {...bind("cross_portal_dedupe_days")} className="field" />}
+            {(p) => <TextInput {...p} inputMode="numeric" {...bind("cross_portal_dedupe_days")} />}
           </Field>
-          <Field label="Key skills" hint="Separate with commas" className="sm:col-span-2">{(p) => <textarea {...p} {...bind("skills")} rows={2} className="field" />}</Field>
-          <Field label="Anything else the AI should know" className="sm:col-span-2">{(p) => <textarea {...p} {...bind("additional_notes")} rows={2} className="field" />}</Field>
+          <Field label="Key skills" hint="Separate with commas" className="sm:col-span-2">{(p) => <TextArea {...p} {...bind("skills")} rows={2} />}</Field>
+          <Field label="Anything else the AI should know" className="sm:col-span-2">{(p) => <TextArea {...p} {...bind("additional_notes")} rows={2} />}</Field>
         </div>
       </Card>
       <SaveBar dirty={dirty} />
@@ -264,31 +244,64 @@ function ProfileSettings() {
 }
 
 function EmailSettings() {
-  const { act } = useStore();
-  const [sending, setSending] = useState(false);
-  const { bind, errors, save, dirty } = useSettingsForm(
-    (s) => ({ smtp_host: s.smtp_host, smtp_port: String(s.smtp_port), smtp_user: s.smtp_user, notify_email_to: s.notify_email_to, smtp_password: "" }),
-    ({ smtp_password, ...rest }) => ({ ...rest, ...(smtp_password && { smtp_password }) }),
-  );
-  const test = async () => {
-    if (dirty && !(await save())) return;
-    setSending(true);
-    await act(api.testEmail, (text) => text);
-    setSending(false);
+  const { settings, setSettings, act } = useStore();
+  const { gmail } = settings;
+  const [busy, setBusy] = useState<"" | "connecting" | "sending">("");
+  const { bind, errors, save, dirty } = useSettingsForm((s) => ({ notify_email_to: s.notify_email_to }), (form) => form);
+  const run = async (kind: "connecting" | "sending", action: () => Promise<unknown>) => {
+    setBusy(kind);
+    await action();
+    setBusy("");
   };
+  const connect = () => run("connecting", () => act(async () => setSettings(await api.connectGmail()), "Gmail connected. A welcome email is on its way."));
+  const disconnect = () => act(async () => setSettings(await api.disconnectGmail()), "Gmail disconnected");
+  const test = () => run("sending", async () => (dirty && !(await save()) ? false : act(api.testEmail, (text) => text)));
+  const toggle = (on: boolean) => act(async () => setSettings(await api.saveSettings({ email_summary_enabled: on })));
+
+  if (!gmail.address) {
+    return (
+      <Card title="Gmail" note="Get a summary of the day's applications in your inbox after every run">
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-4 rounded-lg bg-paper p-4">
+          <span aria-hidden className="grid size-11 shrink-0 place-items-center rounded-full bg-surface text-brand"><Mail className="size-5" /></span>
+          <div className="min-w-0 flex-1 basis-64">
+            <p className="font-medium">{busy === "connecting" ? "Finish signing in to Google in your browser" : "Connect the Gmail account you check most"}</p>
+            <p className="text-sm text-soft">
+              {busy === "connecting"
+                ? "A Google sign-in page opened in your browser. Come back here when it says Gmail is connected."
+                : "Emails are sent from your own Gmail to yourself. The app can only send; it cannot read, change or delete your mail."}
+            </p>
+          </div>
+          <Button variant="primary" type="button" leadingIcon={GoogleMark} disabled={!gmail.available || !!busy} onClick={() => void connect()}>
+            {busy === "connecting" ? "Waiting for Google" : "Connect Gmail"}
+          </Button>
+        </div>
+        {!gmail.available && <p className="mt-3 text-sm text-brick">Gmail sign-in is not set up in this copy of the app yet.</p>}
+      </Card>
+    );
+  }
   return (
     <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); void save(); }}>
       <Card
-        title="Run summaries by email"
-        note="Sent after every run. With Gmail, use an app password instead of your normal one."
-        action={<button type="button" className="btn" disabled={sending} onClick={() => void test()}>{sending ? "Sending" : "Send test email"}</button>}
+        title="Gmail"
+        note="Summaries are sent from this account to you after every live run"
+        action={<Button variant="secondary" type="button" leadingIcon={Send} disabled={!!busy} onClick={() => void test()}>{busy === "sending" ? "Sending" : "Send today's summary now"}</Button>}
       >
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Send from">{(p) => <input {...p} {...bind("smtp_user")} type="email" className="field" />}</Field>
-          <Field label="Send to">{(p) => <input {...p} {...bind("notify_email_to")} className="field" />}</Field>
-          <div className="sm:col-span-2"><SecretField name="smtp_password" label="App password" bind={bind("smtp_password")} /></div>
-          <Field label="Mail server">{(p) => <input {...p} {...bind("smtp_host")} className="field" />}</Field>
-          <Field label="Port" error={errors.smtp_port}>{(p) => <input {...p} {...bind("smtp_port")} inputMode="numeric" className="field" />}</Field>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-lg border border-line p-3.5">
+          <span aria-hidden className="grid size-10 shrink-0 place-items-center rounded-full bg-brand-tint text-lg font-semibold text-brand-deep">{(gmail.name || gmail.address)[0].toUpperCase()}</span>
+          <div className="min-w-0 flex-1">
+            <p className="flex flex-wrap items-center gap-2 font-medium">
+              {gmail.name || gmail.address}
+              <Tag tone="bg-brand-tint text-brand-deep">Connected</Tag>
+            </p>
+            <p className="truncate text-sm text-soft">{gmail.address}</p>
+          </div>
+          <LinkButton size="small" onClick={() => void disconnect()}>Disconnect</LinkButton>
+        </div>
+        <div className="mt-4 space-y-4">
+          <Switch label="Email me after each run" hint="A summary of everything applied to today, with links to each job" checked={settings.email_summary_enabled} onChange={(on) => void toggle(on)} />
+          <Field label="Send to" hint={`Leave empty to send to ${gmail.address}`} error={errors.notify_email_to} className="max-w-md">
+            {(p) => <TextInput {...p} {...bind("notify_email_to")} type="email" placeholder="Same as the account above" />}
+          </Field>
         </div>
       </Card>
       <SaveBar dirty={dirty} />
@@ -296,11 +309,20 @@ function EmailSettings() {
   );
 }
 
+/** Google's "G", in the button's own colour. */
+function GoogleMark({ className }: { className?: string }) {
+  return (
+    <svg aria-hidden viewBox="0 0 24 24" className={className} fill="currentColor">
+      <path d="M21.35 11.1H12v2.98h5.35c-.23 1.4-1.66 4.1-5.35 4.1-3.22 0-5.85-2.67-5.85-5.96S8.78 6.26 12 6.26c1.83 0 3.06.78 3.76 1.45l2.56-2.47C16.7 3.72 14.56 2.8 12 2.8 6.92 2.8 2.8 6.92 2.8 12s4.12 9.2 9.2 9.2c5.31 0 8.83-3.73 8.83-8.99 0-.6-.07-1.06-.15-1.51Z" />
+    </svg>
+  );
+}
+
 function SaveBar({ dirty }: { dirty: boolean }) {
   return (
     <div className="flex items-center justify-end gap-4">
       {dirty && <span className="text-soft">You have unsaved changes</span>}
-      <button className="btn btn-primary" disabled={!dirty}>Save settings</button>
+      <Button variant="primary" type="submit" disabled={!dirty}>Save settings</Button>
     </div>
   );
 }

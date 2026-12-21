@@ -162,12 +162,16 @@ export interface Settings {
   ai_fallback_model: string;
   ai_fallback_base_url: string;
   ai_fallback_providers: AiFallbackProviderOption[];
-  smtp_host: string;
-  smtp_port: number;
-  smtp_user: string;
+  email_summary_enabled: boolean;
   notify_email_to: string;
+  /** The Gmail account summaries are sent from. `available` is false when this copy has no Google sign-in set up. */
+  gmail: { available: boolean; address: string; name: string };
+  /** The connected Gmail is one of the app builders in core/admins.py. */
+  is_admin: boolean;
+  /** Chose "Continue without signing in" on the first screen. */
+  sign_in_skipped: boolean;
   candidate_profile: Record<string, string>;
-  secrets_saved: { gemini_api_key: boolean; ai_fallback_api_key: boolean; smtp_password: boolean };
+  secrets_saved: { gemini_api_key: boolean; ai_fallback_api_key: boolean };
   model_options: string[];
 }
 
@@ -224,6 +228,8 @@ export const api = {
   openJob: (id: string) => call<null>("open_job", id),
   exportCsv: (ids: string[]) => call<string | null>("export_csv", ids),
   saveSettings: (changes: object) => call<Settings>("save_settings", changes),
+  connectGmail: () => call<Settings>("connect_gmail"),
+  disconnectGmail: () => call<Settings>("disconnect_gmail"),
   chooseResume: () => call<Settings | null>("choose_resume"),
   autofill: () => call<Settings>("autofill_from_resume"),
   testEmail: () => call<string>("send_test_email"),

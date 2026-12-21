@@ -1,4 +1,5 @@
-@import "tailwindcss";
+/* BoardUI brings Tailwind, its own design tokens and component styles. The app's palette is laid over it below. */
+@import "./styles/globals.css";
 
 /* Bottle green for action, marigold for attention, on cool paper. Colour always carries meaning. */
 @theme {
@@ -24,6 +25,51 @@
   --color-brick: #a83426;
   --color-brick-tint: #f9e1dc;
   --color-mute-tint: #e6ebe8;
+}
+
+/* BoardUI in the app's colours: its accent ramp becomes bottle green, its type becomes Anek Latin,
+   and its neutral text, borders and surfaces take the app's ink, line and paper. */
+@theme {
+  --color-accent-50: #ecf5f1;
+  --color-accent-100: #dcebe5;
+  --color-accent-200: #b6d6c9;
+  --color-accent-300: #86baa6;
+  --color-accent-400: #4f9a80;
+  --color-accent-500: #1f7a62;
+  --color-accent-600: #0d5c4a;
+  --color-accent-700: #0a4639;
+  --color-accent-800: #08392f;
+  --color-accent-900: #062d25;
+  --color-accent-950: #031a15;
+}
+:root {
+  --font-inter: "Anek Latin Variable", "Segoe UI";
+  --color-text-primary: #16302a;
+  --color-text-secondary: #52665f;
+  --color-text-tertiary: #7c8d86;
+  --color-text-placeholder: #52665f;
+  --color-foreground-icon-primary: #16302a;
+  --color-foreground-icon-secondary: #52665f;
+  --color-border-button-default: #d5ddd9;
+  --color-border-button-hover: #7c8d86;
+  --color-border-table: #d5ddd9;
+  --color-separator-border: #d5ddd9;
+  --color-separator-border-strong: #d5ddd9;
+  --color-border-checkbox-default: #7c8d86;
+  --color-background-secondary-default: #edf1ef;
+  --color-background-primary-hover: #edf1ef;
+  /* Input fill and the off switch: the app's cool green-grey instead of a flat neutral grey. */
+  --color-background-tertiary-default: #e1e8e4;
+  --color-background-tertiary-hover: #d5ddd9;
+  --color-border-focus-ring: #265a8f;
+  --color-text-error-primary: #a83426;
+  --color-border-error-default: #a83426;
+}
+/* BoardUI paints the page white; the app sits on its cool paper. */
+html,
+body {
+  background-color: var(--color-paper);
+  color: var(--color-ink);
 }
 
 /* Gives slightly under the pointer. */
@@ -136,6 +182,35 @@
     transform-origin: left;
     animation: grow-in 600ms var(--ease-natural);
   }
+  /* Admin page charts: bars rise one after another (--i is the bar's position), lines draw from left to
+     right (the path needs pathLength="1"), and rings turn into place. */
+  .grow-up {
+    transform-box: fill-box;
+    transform-origin: bottom;
+    animation: grow-up 560ms var(--ease-natural) backwards;
+    animation-delay: calc(var(--i, 0) * 22ms);
+  }
+  .draw-in {
+    stroke-dasharray: 1;
+    animation: draw-in 900ms var(--ease-natural) backwards 120ms;
+  }
+  .fade-in {
+    animation: fade-in 600ms ease-out backwards 200ms;
+  }
+  .spin-in {
+    animation: spin-in 700ms var(--ease-natural) backwards;
+  }
+  /* Tiles that open something lift a little under the pointer. */
+  .lift {
+    transition:
+      translate 200ms var(--ease-natural),
+      box-shadow 200ms,
+      border-color 150ms;
+    &:hover {
+      translate: 0 -2px;
+      box-shadow: 0 8px 18px rgb(22 48 42 / 0.08);
+    }
+  }
   /* Messages that appear over the page. */
   .pop-in {
     animation: pop-in 400ms var(--ease-spring-firm);
@@ -222,6 +297,27 @@
 @keyframes grow-in {
   from {
     transform: scaleX(0);
+  }
+}
+@keyframes grow-up {
+  from {
+    transform: scaleY(0);
+  }
+}
+@keyframes draw-in {
+  from {
+    stroke-dashoffset: 1;
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes spin-in {
+  from {
+    opacity: 0;
+    transform: rotate(-90deg) scale(0.92);
   }
 }
 @keyframes pop-in {
