@@ -298,7 +298,7 @@ class TestProfileRefresh(BrowserTestCase):
 class TestNotifications(unittest.TestCase):
     def test_a_failure_is_logged_without_the_token(self) -> None:
         with (
-            patch.multiple(config, SMTP_USER="", TELEGRAM_BOT_TOKEN="bot-token", TELEGRAM_CHAT_ID="1"),
+            patch.multiple(config, GMAIL_ADDRESS="", TELEGRAM_BOT_TOKEN="bot-token", TELEGRAM_CHAT_ID="1"),
             patch.object(notifier.requests, "post", side_effect=RuntimeError("https://api.telegram.org/botbot-token/")),
             self.assertLogs("core.notifier", "WARNING") as logs,
         ):

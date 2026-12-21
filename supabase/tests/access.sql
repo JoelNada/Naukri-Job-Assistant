@@ -6,7 +6,7 @@ begin;
 create role anon;
 create role authenticated;
 create schema auth;
-create table auth.users (id uuid primary key);
+create table auth.users (id uuid primary key, email text, email_confirmed_at timestamptz);
 create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('app.user_id', true), '')::uuid $$;
 create schema storage;
 create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
@@ -21,6 +21,7 @@ grant all on storage.objects to authenticated;
 
 \ir ../migrations/0001_accounts_and_history.sql
 \ir ../migrations/0002_multi_portal.sql
+\ir ../migrations/0003_installs_and_admin.sql
 
 insert into auth.users values ('00000000-0000-0000-0000-00000000000a'), ('00000000-0000-0000-0000-00000000000b');
 
@@ -74,5 +75,35 @@ do $$ begin
   update public.subscriptions set plan = 'pro' where user_id = '00000000-0000-0000-0000-00000000000a';
   assert found, 'the service can change a plan';
 end $$;
+
+-- Install counts: any copy may report, nobody but a builder with a confirmed Gmail may read.
+update auth.users set email = 'builder@example.com', email_confirmed_at = now() where id = '00000000-0000-0000-0000-00000000000b';
+insert into public.admins (email_sha256, name) values (encode(sha256(convert_to('builder@example.com', 'UTF8')), 'hex'), 'Builder');
+set local role anon;
+set local app.user_id = '';
+do $$ begin
+  assert public.report_install('00000000-0000-0000-0000-0000000000c1', '2.2.0', 'Windows 11', true, 'install'), 'a copy may report in';
+  assert pg_temp.reached('select * from public.installs') = 0, 'an anonymous copy reads installs';
+  assert pg_temp.reached('select * from public.install_events') = 0, 'an anonymous copy reads events';
+  assert pg_temp.reached('insert into public.install_events (install_id, kind) values (''00000000-0000-0000-0000-0000000000c1'', ''run'')') = -1, 'a copy writes events directly';
+end $$;
+set local role authenticated;
+set local app.user_id = '00000000-0000-0000-0000-00000000000a';
+do $$ begin
+  assert pg_temp.reached('select * from public.installs') = 0, 'an ordinary user reads installs';
+  assert pg_temp.reached('select * from public.admins') = 0, 'an ordinary user reads the admin list';
+end $$;
+set local app.user_id = '00000000-0000-0000-0000-00000000000b';
+do $$ begin
+  assert pg_temp.reached('select * from public.installs') = 1, 'a builder reads installs';
+  assert (select installs from public.admin_overview) = 1, 'a builder reads the totals';
+end $$;
+reset role;
+update auth.users set email_confirmed_at = null where id = '00000000-0000-0000-0000-00000000000b';
+set local role authenticated;
+do $$ begin
+  assert pg_temp.reached('select * from public.installs') = 0, 'an unconfirmed address counts as a builder';
+end $$;
+reset role;
 rollback;
 \echo All access checks passed

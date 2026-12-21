@@ -16,6 +16,8 @@ node_modules/
 
 # Personal / Runtime Data
 .env
+assets/google_oauth_client.json
+ui/emails/preview/
 profile_data.py
 data/
 logs/

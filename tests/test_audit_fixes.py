@@ -331,7 +331,7 @@ class TestPortalsTrackerAndRunnerFixes(unittest.TestCase):
                     RESUME_MATCH_FILTER_ENABLED=False,
                     MIN_DELAY_SECONDS=0.0,
                     MAX_DELAY_SECONDS=0.0,
-                    SMTP_USER="",
+                    GMAIL_ADDRESS="",
                 ),
             ):
                 automation.run_here(dry_run=False)

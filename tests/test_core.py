@@ -2,24 +2,32 @@
 
 from __future__ import annotations
 
+import base64
+import re
 import csv
 import json
-import ssl
 import tempfile
+import threading
 import unittest
+from email import message_from_bytes
 from pathlib import Path
+from urllib.parse import parse_qs, urlencode, urlparse
+from urllib.error import HTTPError
+from urllib.request import urlopen
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import config
-from core import notifier, questionnaire
+from core import admins, email_templates, gmail, questionnaire
 from core.job_export import export_jobs_csv
 from core.job_scraper import build_search_url, extract_job_id_from_url, is_external_apply_label, parse_posted_age_hours
 from core.questionnaire import QuestionItem, QuestionnaireSolver, ResolutionResult, _match_option
 from core.resume_matcher import _fallback_keyword_score
-from core.secret_store import get_secret
+from core.secret_store import GMAIL_TOKEN_KEY, get_secret, set_secret
 from core.tracker import JobTracker
 from tests import MEMORY_KEYRING
+
+SCOPE_SEND = "openid email https://www.googleapis.com/auth/gmail.send"
 
 
 class TestJobScraperHelpers(unittest.TestCase):
@@ -68,7 +76,7 @@ class TestSettings(unittest.TestCase):
         config.ensure_runtime_dirs()
         for path in config.DATA_DIR.glob("user_config*"):
             path.unlink()
-        config.GEMINI_API_KEY = config.SMTP_PASSWORD = ""
+        config.GEMINI_API_KEY = ""
         config.DRY_RUN = True
 
     tearDown = setUp
@@ -83,7 +91,7 @@ class TestSettings(unittest.TestCase):
         self.assertEqual((cfg["freshness_value"], cfg["freshness_unit"], config.FRESHNESS_DAYS), (7, "days", 7))
 
     def test_secrets_are_not_written_to_disk(self) -> None:
-        cfg = {**config.get_default_user_config(), "gemini_api_key": "FAKE-KEY", "smtp_password": "FAKE-PASS"}
+        cfg = {**config.get_default_user_config(), "gemini_api_key": "FAKE-KEY"}
         self.assertTrue(config.save_user_config(cfg))
         text = config.USER_CONFIG_FILE.read_text(encoding="utf-8")
         self.assertNotIn("FAKE", text)
@@ -92,21 +100,27 @@ class TestSettings(unittest.TestCase):
         self.assertEqual(get_secret("gemini_api_key"), "")
 
     def test_old_plaintext_secrets_are_migrated(self) -> None:
-        config.USER_CONFIG_FILE.write_text(json.dumps({"smtp_password": "OLD-PASS", "daily_cap": 5}), encoding="utf-8")
+        config.USER_CONFIG_FILE.write_text(json.dumps({"gemini_api_key": "OLD-PASS", "daily_cap": 5}), encoding="utf-8")
         cfg = config.load_user_config()
-        self.assertEqual((cfg["smtp_password"], cfg["daily_cap"]), ("OLD-PASS", 5))
-        self.assertEqual(get_secret("smtp_password"), "OLD-PASS")
+        self.assertEqual((cfg["gemini_api_key"], cfg["daily_cap"]), ("OLD-PASS", 5))
+        self.assertEqual(get_secret("gemini_api_key"), "OLD-PASS")
         self.assertNotIn("OLD-PASS", config.USER_CONFIG_FILE.read_text(encoding="utf-8"))
 
     def test_migration_keeps_secret_when_store_is_unavailable(self) -> None:
-        config.USER_CONFIG_FILE.write_text(json.dumps({"smtp_password": "OLD-PASS"}), encoding="utf-8")
+        config.USER_CONFIG_FILE.write_text(json.dumps({"gemini_api_key": "OLD-PASS"}), encoding="utf-8")
         MEMORY_KEYRING.broken = True
         cfg = config.load_user_config()
-        self.assertEqual(cfg["smtp_password"], "OLD-PASS")
+        self.assertEqual(cfg["gemini_api_key"], "OLD-PASS")
         self.assertIn("OLD-PASS", config.USER_CONFIG_FILE.read_text(encoding="utf-8"))
         MEMORY_KEYRING.broken = False
         self.assertTrue(config.save_user_config(cfg))
-        self.assertEqual(get_secret("smtp_password"), "OLD-PASS")
+        self.assertEqual(get_secret("gemini_api_key"), "OLD-PASS")
+
+    def test_old_mail_server_settings_are_dropped(self) -> None:
+        config.USER_CONFIG_FILE.write_text(json.dumps({"smtp_host": "smtp.gmail.com", "smtp_user": "a@example.com", "daily_cap": 5}), encoding="utf-8")
+        cfg = config.load_user_config()
+        self.assertNotIn("smtp_user", cfg)
+        self.assertEqual(cfg["daily_cap"], 5)
 
     def test_damaged_settings_fall_back_to_dry_run(self) -> None:
         for content in ('{"dry_run": false, "gemini_api_key": "OLD-KEY", "daily_cap": 5', '{"dry_run": false, "daily_cap": "abc"}'):
@@ -155,16 +169,139 @@ class TestMatchWithoutAi(unittest.TestCase):
                 self.assertEqual(score >= 65, suitable, score)
 
 
-class TestEmail(unittest.TestCase):
-    def test_server_certificate_is_verified(self) -> None:
+class FakeResponse:
+    def __init__(self, status: int, body: dict) -> None:
+        self.status_code, self._body = status, body
+        self.headers = {"Content-Type": "application/json"}
+
+    def json(self) -> dict:
+        return self._body
+
+    def raise_for_status(self) -> None:
+        if self.status_code >= 400:
+            raise RuntimeError(self.status_code)
+
+
+class TestGmail(unittest.TestCase):
+    def setUp(self) -> None:
+        MEMORY_KEYRING.items.clear()
+        gmail._cache.clear()
+        self.enterContext(patch.multiple(config, GOOGLE_OAUTH_CLIENT_ID="client", GOOGLE_OAUTH_CLIENT_SECRET="shh", GMAIL_ADDRESS=""))
+
+    def sign_in(self, granted: str = SCOPE_SEND) -> tuple[str, str]:
+        """Plays Google: follows the sign-in address back to the app's one-time local page."""
+        seen: dict[str, str] = {}
+
+        def browser(url: str) -> None:
+            query = {k: v[0] for k, v in parse_qs(urlparse(url).query).items()}
+            seen.update(query)
+            def visit(state: str, code: str) -> None:
+                try:
+                    urlopen(f"{query['redirect_uri']}?" + urlencode({"state": state, "code": code, "scope": granted})).read()
+                except HTTPError:
+                    pass  # A page that is not this sign-in's gets "not found".
+
+            # Another page knocking first must not be taken for Google's answer.
+            def both() -> None:
+                visit("someone-else", "stolen")
+                visit(query["state"], "the-code")
+
+            threading.Thread(target=both).start()
+
+        token = FakeResponse(200, {"access_token": "at", "refresh_token": "rt", "expires_in": 3600})
         with (
-            patch.multiple(config, SMTP_USER="a@example.com", SMTP_PASSWORD="x", NOTIFY_EMAIL_TO="b@example.com"),
-            patch.object(notifier.smtplib, "SMTP") as smtp,
+            patch.object(gmail.requests, "post", return_value=token) as post,
+            patch.object(gmail.requests, "get", return_value=FakeResponse(200, {"email": "me@gmail.com", "given_name": "Asha"})),
         ):
-            notifier._send_email("s", "b")
-        context = smtp.return_value.__enter__.return_value.starttls.call_args.kwargs["context"]
-        self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
-        self.assertTrue(context.check_hostname)
+            result = gmail.connect(open_url=browser)
+        self.assertEqual(seen["code_challenge_method"], "S256")
+        self.assertEqual(post.call_args.kwargs["data"]["code"], "the-code")
+        self.assertIn("code_verifier", post.call_args.kwargs["data"])
+        return result
+
+    def test_sign_in_keeps_the_token_in_the_credential_store_only(self) -> None:
+        self.assertEqual(self.sign_in(), ("me@gmail.com", "Asha"))
+        self.assertEqual(get_secret(GMAIL_TOKEN_KEY), "rt")
+
+    def test_sign_in_without_send_permission_is_refused(self) -> None:
+        with self.assertRaises(gmail.GmailError):
+            self.sign_in(granted="openid email")
+        self.assertEqual(get_secret(GMAIL_TOKEN_KEY), "")
+
+    def test_send_refreshes_and_attaches_the_pictures(self) -> None:
+        set_secret(GMAIL_TOKEN_KEY, "rt")
+        replies = [FakeResponse(200, {"access_token": "fresh", "expires_in": 3600}), FakeResponse(200, {"id": "1"})]
+        with patch.object(config, "GMAIL_ADDRESS", "me@gmail.com"), patch.object(gmail.requests, "post", side_effect=replies) as post:
+            gmail.send(to="me@gmail.com", subject="Hi", html='<img src="cid:logo"><img src="cid:rocket">', text="Hi", images={"logo": b"PNG", "rocket": b"PNG"})
+        sent = post.call_args
+        self.assertEqual(sent.kwargs["headers"]["Authorization"], "Bearer fresh")
+        message = message_from_bytes(base64.urlsafe_b64decode(sent.kwargs["json"]["raw"]))
+        self.assertEqual([part.get_content_type() for part in message.walk()], ["multipart/alternative", "text/plain", "multipart/related", "text/html", "image/png", "image/png"])
+        self.assertEqual([part["Content-ID"] for part in message.walk() if part.get_content_type() == "image/png"], ["<logo>", "<rocket>"])
+
+    def test_removed_access_says_to_connect_again(self) -> None:
+        set_secret(GMAIL_TOKEN_KEY, "rt")
+        with patch.object(config, "GMAIL_ADDRESS", "me@gmail.com"), patch.object(gmail.requests, "post", return_value=FakeResponse(400, {"error": "invalid_grant"})):
+            with self.assertRaisesRegex(gmail.GmailDisconnected, "Connect Gmail again"):
+                gmail.send(to="me@gmail.com", subject="Hi", html="", text="")
+
+
+class TestAdmins(unittest.TestCase):
+    def test_only_listed_gmail_accounts_are_admins(self) -> None:
+        with patch.dict(admins.ADMINS, {"Builder": admins.fingerprint("builder@gmail.com"), "Not set yet": ""}, clear=True):
+            self.assertTrue(admins.is_admin(" Builder@Gmail.com "))
+            self.assertFalse(admins.is_admin("someone@gmail.com"))
+            self.assertFalse(admins.is_admin(""), "an empty line in the list must not let everyone in")
+
+    def test_the_list_holds_fingerprints_not_addresses(self) -> None:
+        for value in admins.ADMINS.values():
+            self.assertRegex(value, r"^([0-9a-f]{64})?$")
+
+
+class TestEmailTemplates(unittest.TestCase):
+    JOBS = [
+        {"title": "<b>Dev</b>", "company": "Acme", "url": "https://www.naukri.com/1", "status": "applied", "reason": "81% match"},
+        {"title": "QA", "company": "Beta", "url": "javascript:alert(1)", "status": "unconfirmed", "reason": ""},
+        {"title": "SRE", "company": "Gamma", "url": "https://gamma.example/jobs", "status": "skipped_external", "reason": ""},
+        {"title": "PM", "company": "Delta", "url": "https://www.naukri.com/4", "status": "ai_limit", "reason": ""},
+        {"title": "BA", "company": "Eps", "url": "https://www.naukri.com/5", "status": "failed", "reason": ""},
+    ]
+
+    def test_summary_counts_and_escapes_job_details(self) -> None:
+        context = email_templates.summary_context(self.JOBS)
+        self.assertEqual(context["counts"], {"applied": 1, "unconfirmed": 1, "action": 1, "skipped": 1, "failed": 1, "portal": 1})
+        self.assertEqual((context["applied"][0]["initial"], context["update"]), ("A", None))
+        html = email_templates.render_summary(context)
+        self.assertIn("&lt;b&gt;Dev&lt;/b&gt;", html)
+        self.assertIn("\u2022 81% match", html)
+        self.assertNotIn("Nothing was applied", html)
+        self.assertNotIn("is out.", html)
+        self.assertNotIn("javascript:", html)
+        self.assertNotIn("{{", html)
+        self.assertIn("Today's job applications: 1 applied, 1 need you", email_templates.summary_subject(context))
+
+    def test_empty_day_hides_the_lists(self) -> None:
+        html = email_templates.render_summary(email_templates.summary_context([]))
+        self.assertNotIn("Need your attention", html)
+        self.assertNotIn("need your answer", html)
+        self.assertIn("Nothing was applied", html)
+
+    def test_newer_release_shows_a_download_banner(self) -> None:
+        context = email_templates.summary_context([], update={"version": "2.1.0", "url": "https://github.com/JoelNada/Naukri-Job-Assistant/releases/latest"})
+        html = email_templates.render_summary(context)
+        self.assertIn("Version 2.1.0 is out.", html.replace("<!-- -->", ""))
+        self.assertIn("Version 2.1.0 is out", email_templates.summary_text(context))
+
+    def test_every_picture_an_email_shows_is_attached(self) -> None:
+        for html in (email_templates.render_summary(email_templates.summary_context(self.JOBS)), email_templates.render_welcome("Asha", "me@gmail.com")):
+            shown = set(re.findall(r"cid:([a-z0-9-]+)", html))
+            self.assertTrue(shown)
+            self.assertEqual(set(email_templates.pictures_for(html)), shown)
+
+    def test_welcome_names_the_user(self) -> None:
+        html = email_templates.render_welcome("Asha", "me@gmail.com")
+        self.assertIn(">Asha<", html)
+        self.assertIn("me@gmail.com", html)
 
 
 class TestOptionMatching(unittest.TestCase):

@@ -7,7 +7,7 @@ import keyring
 from keyring.backend import KeyringBackend
 
 os.environ["NAUKRI_DATA_DIR"] = os.getenv("NAUKRI_TEST_DATA_DIR") or tempfile.mkdtemp(prefix="naukri-tests-")
-for _name in ("GEMINI_API_KEY", "SMTP_PASSWORD"):
+for _name in ("GEMINI_API_KEY", "GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET"):
     os.environ[_name] = ""
 
 

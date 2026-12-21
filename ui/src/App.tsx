@@ -1,15 +1,17 @@
-import { Bell, Calendar, ChartNoAxesColumn, House, Layers, ListTodo, Search, Settings as Gear, Zap, type LucideIcon } from "lucide-react";
+import { Bell, Calendar, ChartNoAxesColumn, Crown, House, Layers, ListTodo, Search, Settings as Gear, Zap, type LucideIcon } from "lucide-react";
 import { Component, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Avatar } from "@/components/base/avatar/avatar";
 import { CloseButton } from "@/components/base/buttons/close-button";
 import { Dropdown, DropdownItem, DropdownPopover, DropdownTrigger } from "@/components/base/dropdown/dropdown";
 import { Kbd } from "@/components/base/kbd/kbd";
-import { api, type PageId } from "./api";
+import { ADMIN_SAMPLE, AdminPage } from "./AdminPage";
+import { api, type PageId, type Settings } from "./api";
 import { Dashboard } from "./Dashboard";
 import { riseIn, useHighlight } from "./motion";
 import { Analytics, Applications, Automation, Discover, Interviews } from "./pages";
 import { SettingsPage } from "./SettingsPage";
-import { TextInput } from "./kit";
+import { Button, TextInput } from "./kit";
+import { SignIn } from "./SignIn";
 import { StoreProvider, useCreateStore, useStore } from "./store";
 import { UpdateCard, WhatsNewTour } from "./Updates";
 
@@ -36,7 +38,32 @@ export function App() {
   if (store === null || typeof store === "string") {
     return <div role="status" className="grid h-full place-items-center text-soft">{store ? `The app could not load: ${store}` : "Opening your workspace"}</div>;
   }
-  return <StoreProvider value={store}><Shell /></StoreProvider>;
+  // A copy built without the creator's Google sign-in (gmail.available false) cannot connect Gmail, so it
+  // opens straight on the dashboard instead of offering a button that cannot work.
+  const { gmail, sign_in_skipped } = store.settings;
+  const signedOut = gmail.available && !gmail.address && !sign_in_skipped;
+  return <StoreProvider value={store}>{signedOut ? <SignInGate /> : <Shell />}</StoreProvider>;
+}
+
+/** Until the user signs in with Google (or chooses not to), the app opens on the sign-in screen. */
+function SignInGate() {
+  const { setSettings } = useStore();
+  const [waiting, setWaiting] = useState(false);
+  const [error, setError] = useState("");
+  const attempt = async (action: () => Promise<Settings>) => {
+    setError("");
+    try {
+      setSettings(await action());
+    } catch (failure) {
+      setError((failure as Error).message);
+    }
+  };
+  const google = async () => {
+    setWaiting(true);
+    await attempt(api.connectGmail);
+    setWaiting(false);
+  };
+  return <SignIn waiting={waiting} error={error} onGoogle={() => void google()} onSkip={() => void attempt(() => api.saveSettings({ sign_in_skipped: true }))} />;
 }
 
 /** Keeps the sidebar, and any run in progress, reachable if one page breaks. */
@@ -50,7 +77,8 @@ class PageBoundary extends Component<{ children: ReactNode }> {
 }
 
 function Shell() {
-  const { page, toast, dismissToast } = useStore();
+  const { page, toast, dismissToast, settings } = useStore();
+  const [admin, setAdmin] = useState(false);
   const Page = PAGES[page];
   const main = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
@@ -58,12 +86,16 @@ function Shell() {
     void main.current?.scrollTo(0, 0);
     riseIn(main.current!);
   }, [page]);
+  if (admin && settings.is_admin) {
+    // Only the app's builders (core/admins.py) get here. Sample numbers until Supabase is connected.
+    return <div className="h-full overflow-y-auto"><AdminPage data={ADMIN_SAMPLE} sample adminName={settings.gmail.name || "Admin"} onExit={() => setAdmin(false)} /></div>;
+  }
   return (
     <div className="flex h-full">
       <a href="#page" onClick={(event) => { event.preventDefault(); main.current!.focus(); }} className="btn btn-primary fixed top-3 left-3 z-20 not-focus:sr-only">Skip to page</a>
       <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col">
-        <TopBar />
+        <TopBar onAdmin={() => setAdmin(true)} />
         <main ref={main} id="page" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto px-3 py-5 outline-none [scrollbar-gutter:stable] sm:px-6 [view-transition-name:page]">
           <div className="@container mx-auto max-w-[1560px]"><PageBoundary key={page}><Page /></PageBoundary></div>
         </main>
@@ -151,7 +183,7 @@ function Sidebar() {
   );
 }
 
-function TopBar() {
+function TopBar({ onAdmin }: { onAdmin: () => void }) {
   const { go, settings, showApplications } = useStore();
   const search = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -184,6 +216,9 @@ function TopBar() {
         <TextInput ref={search} type="text" aria-label="Search jobs and companies" aria-keyshortcuts="Control+K" placeholder="Search jobs, companies" leadingIcon={Search} fieldClassName="@md:pr-14" />
         <Kbd aria-hidden className="pointer-events-none absolute top-2 right-2 hidden @md:inline-flex">Ctrl K</Kbd>
       </form>
+      {settings.is_admin && (
+        <Button variant="secondary" leadingIcon={Crown} onClick={onAdmin} className="shrink-0">Admin</Button>
+      )}
       <Notices />
       <button type="button" aria-label="Your profile" title={name || "Your profile"} onClick={() => go("settings")} className="press shrink-0 rounded-full">
         <Avatar aria-hidden size="lg" initials={(name || "?")[0].toUpperCase()} className="bg-ink text-white" />
