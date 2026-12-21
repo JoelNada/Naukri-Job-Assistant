@@ -67,7 +67,10 @@ Check everything CI checks:
   (answers), `core/applier.py` (opening a job, filling and submitting).
 - `core/tracker.py`: job history in `applied_jobs.json`. Each application is written down before
   Apply is clicked, so a crash never loses one or applies twice.
-- `ui/src`: React interface, built into one file `ui/dist/index.html`.
+- `core/gmail.py` (Connect Gmail, send), `core/email_templates.py` and `core/notifier.py` (the daily summary
+  and welcome emails), `core/admins.py` (who sees the admin page). See `docs/EMAIL_AND_ADMIN.md`.
+- `ui/src`: React interface, built into one file `ui/dist/index.html`. `ui/emails`: the email designs, built
+  into `assets/emails` with `npm --prefix ui run emails`.
 - `tests/fake_naukri.py`: a stand-in for Naukri used by the stop and crash tests.
 
 ## Rules the code already keeps

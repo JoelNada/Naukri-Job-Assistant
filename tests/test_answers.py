@@ -305,6 +305,18 @@ class TestNotifications(unittest.TestCase):
             notifier.send_summary_notification("Subject", "Body")
         self.assertNotIn("bot-token", "".join(logs.output))
 
+    def test_a_run_that_could_not_finish_is_emailed_with_its_text_escaped(self) -> None:
+        with (
+            patch.multiple(config, GMAIL_ADDRESS="me@example.com", NOTIFY_EMAIL_TO="", EMAIL_SUMMARY_ENABLED=True, TELEGRAM_BOT_TOKEN=""),
+            patch.object(notifier.gmail, "is_connected", return_value=True),
+            patch.object(notifier.gmail, "send") as send,
+        ):
+            notifier.send_summary_notification("The run did not finish", "Log in <again>", problem=True)
+            notifier.send_summary_notification("Telegram only", "Body")
+        send.assert_called_once()
+        self.assertEqual(send.call_args.kwargs["to"], "me@example.com")
+        self.assertIn("Log in &lt;again&gt;", send.call_args.kwargs["html"])
+
     def test_job_names_cannot_add_html_to_the_email(self) -> None:
         plain, html = notifier.build_skipped_external_sections([("<b>Dev</b>", "Acme", 'https://x.example/"onclick=')])
         self.assertIn("<b>Dev</b> @ Acme", plain)

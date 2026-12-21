@@ -103,11 +103,21 @@ def _send_telegram(subject: str, body: str) -> None:
     logger.info("Sent Telegram notification to chat %s", config.TELEGRAM_CHAT_ID)
 
 
-def send_summary_notification(subject: str, body: str, today_jobs: Sequence[dict] | None = None) -> None:
-    """Send the Gmail summary (when connected and switched on) and Telegram, without raising on failure."""
-    if today_jobs is not None and config.EMAIL_SUMMARY_ENABLED and gmail.is_connected():
+def send_problem_email(subject: str, body: str) -> None:
+    """A short plain email, such as a daily run that could not finish, so the user hears of it."""
+    paragraphs = "".join(f"<p>{html.escape(line)}</p>" for line in body.splitlines() if line.strip())
+    gmail.send(to=recipient(), subject=subject, html=f"<!doctype html><html><body>{paragraphs}</body></html>", text=body)
+
+
+def send_summary_notification(subject: str, body: str, today_jobs: Sequence[dict] | None = None, *, problem: bool = False) -> None:
+    """Send the Gmail summary (or, with problem=True, a short note) when Gmail is connected and switched on, and
+    Telegram, without raising on failure."""
+    if (today_jobs is not None or problem) and config.EMAIL_SUMMARY_ENABLED and gmail.is_connected():
         try:
-            send_daily_summary(today_jobs)
+            if problem:
+                send_problem_email(subject, body)
+            else:
+                send_daily_summary(today_jobs or [])
         except Exception as exc:
             logger.warning("Summary email failed: %s", exc)
 

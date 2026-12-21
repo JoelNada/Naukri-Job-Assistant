@@ -182,13 +182,13 @@ Press **Stop** at any time: the app stops in the middle of the current job, safe
     <td width="50%" valign="top">
       <img src="docs/readme/feature-private.svg" width="56" alt=""><br>
       <strong>Private by design</strong><br>
-      Your Gemini key and email password live in Windows Credential Manager. You sign in to Naukri yourself, in your own Chrome or Edge, in a separate profile with no debugging port.<br><br>
+      Your Gemini key and Gmail sign-in live in Windows Credential Manager. Gmail is connected with Google's own sign-in and can only send your summaries; the app cannot read your mail. You sign in to Naukri yourself, in your own Chrome or Edge, in a separate profile with no debugging port.<br><br>
       <code>Credential Manager</code> <code>No passwords</code> <code>Local data</code>
     </td>
     <td width="50%" valign="top">
       <img src="docs/readme/feature-track.svg" width="56" alt=""><br>
       <strong>Tracks every application</strong><br>
-      A pipeline from saved to offer, run history with full logs, analytics over 7, 30 and 90 days, CSV export, email summaries after each run, and update notices with a short tour of what changed.<br><br>
+      A pipeline from saved to offer, run history with full logs, analytics over 7, 30 and 90 days, CSV export, a Gmail summary of each day's applications, and update notices with a short tour of what changed.<br><br>
       <code>Pipeline</code> <code>Analytics</code> <code>CSV</code> <code>Email</code>
     </td>
   </tr>
@@ -253,7 +253,7 @@ Press **Stop** at any time: the app stops in the middle of the current job, safe
 
 ## <img src="docs/readme/step-6.svg" height="26" align="top"> Where your data lives
 
-Everything the app saves (settings, application history, logs and the browser profile with your Naukri session) is in `%LOCALAPPDATA%\NaukriJobAssistant` on your PC, or in `~/.naukri_job_assistant` on a Chromebook. Uninstalling the app keeps it, so updates never lose your history. Secrets (Gemini key, email password) are in Windows Credential Manager, or the Linux keyring on a Chromebook, never in these files. Nothing is sent anywhere except to Naukri and, for answers, to Google Gemini with your own key.
+Everything the app saves (settings, application history, logs and the browser profile with your Naukri session) is in `%LOCALAPPDATA%\NaukriJobAssistant` on your PC, or in `~/.naukri_job_assistant` on a Chromebook. Uninstalling the app keeps it, so updates never lose your history. Secrets (Gemini key, Gmail sign-in) are in Windows Credential Manager, or the Linux keyring on a Chromebook, never in these files. Nothing is sent anywhere except to the job sites you use, to Google Gemini with your own key for answers, and, if you connect Gmail, your summary emails through your own Gmail.
 
 To try the app without touching your real data, set `NAUKRI_DATA_DIR` to another folder before starting it.
 
@@ -348,7 +348,10 @@ GitHub also checks types, lint, test coverage, known vulnerabilities and leaked 
 │   ├── secret_store.py      # Windows Credential Manager or the Linux keyring
 │   ├── file_access.py       # Retries reading and saving files another program has open
 │   ├── stopping.py          # Lets Stop interrupt a run in the middle of a job
-│   ├── notifier.py          # Email summaries
+│   ├── notifier.py          # Run summaries (Gmail, Telegram)
+│   ├── gmail.py             # Connect Gmail and send through it
+│   ├── email_templates.py   # Fill the built email templates
+│   ├── admins.py            # Who sees the admin page
 │   └── updates.py           # App version and new release check
 ├── supabase/migrations/     # Database for the planned online accounts (not used by the app yet)
 ├── docs/                    # Project brief, the plan for online accounts, README pictures

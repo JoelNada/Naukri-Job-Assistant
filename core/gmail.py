@@ -2,7 +2,7 @@
 
 The user signs in with Google in their normal browser (the "installed app" flow with PKCE): Google sends
 them back to a one-time address on this computer (127.0.0.1), the app swaps the code for a token, and keeps
-the long-lived refresh token in Windows Credential Manager. The app asks only for permission to send email
+the long-lived refresh token in Windows Credential Manager (the keyring on Linux). The app asks only for permission to send email
 and to know the account's name and address. It cannot read, change or delete anything in the inbox.
 """
 
@@ -27,7 +27,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 import requests
 
 import config
-from core.secret_store import GMAIL_TOKEN_KEY, get_secret, set_secret
+from core.secret_store import GMAIL_TOKEN_KEY, STORE_NAME, get_secret, set_secret
 
 logger = logging.getLogger(__name__)
 
@@ -164,7 +164,7 @@ def connect(open_url: Callable[[str], object] = webbrowser.open) -> tuple[str, s
     if not address:
         raise GmailError("Google did not share the account's email address.")
     if not set_secret(GMAIL_TOKEN_KEY, refresh):
-        raise GmailError("Could not save the Gmail sign-in to Windows Credential Manager.")
+        raise GmailError(f"Could not save the Gmail sign-in to {STORE_NAME}.")
     _cache.update(token=str(tokens["access_token"]), expires=time.monotonic() + int(tokens.get("expires_in", 3600)) - 60)
     logger.info("Gmail connected for %s", address)
     return address, str(profile.get("given_name") or profile.get("name") or "")
