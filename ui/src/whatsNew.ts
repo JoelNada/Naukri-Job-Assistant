@@ -18,6 +18,32 @@ interface Release {
 /** Newest first. Add an entry for each release that changes something users will notice. */
 export const RELEASES: Release[] = [
   {
+    version: "2.3.0",
+    summary: "The app has a cleaner, calmer look, and your applications are easier to sort, search and update. Your settings and job history came with you.",
+    steps: [
+      {
+        page: "dashboard",
+        target: "automation",
+        title: "A cleaner dashboard",
+        before: "More panels and details on one page.",
+        now: "The dashboard shows only what you need to run the app. The sidebar opens when you point at it.",
+      },
+      {
+        page: "applications",
+        target: "applications",
+        title: "Sort, search and update in one table",
+        now: "Click a column to sort it, and change a job's stage from the dropdown in its row.",
+      },
+      {
+        page: "settings",
+        target: "settings",
+        title: "Email has its own tab",
+        before: "Mail-server settings with an app password.",
+        now: "Summary emails now go through your own Gmail, once Gmail sign-in is available in your copy.",
+      },
+    ],
+  },
+  {
     version: "2.1.0",
     summary: "Your daily applications now go to the jobs that match you best, the app uses your Gemini key more carefully, and it can run by itself every day.",
     steps: [

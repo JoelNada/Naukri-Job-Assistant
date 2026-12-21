@@ -81,6 +81,7 @@ export function Applications() {
         <Button variant="primary" leadingIcon={Plus} onClick={() => setAdding(true)}>Add application</Button>
       </PageHead>
       <Card
+        tour="applications"
         title={plural(jobs.length, "job")}
         note={day ? `On ${longDate(day)}` : undefined}
         action={
