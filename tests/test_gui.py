@@ -455,8 +455,9 @@ class TestInterface(AppTestCase):
         expect(self.page.get_by_role("button", name="Show me")).to_be_focused()
         self.click("Show me")
         tour = self.page.get_by_role("dialog")
-        for step in range(1, 9):
-            expect(tour.get_by_text(f"{step} of 8")).to_be_visible()
+        total = 11  # every step in ui/src/whatsNew.ts since 1.0.0
+        for step in range(1, total + 1):
+            expect(tour.get_by_text(f"{step} of {total}")).to_be_visible()
             # The highlight must sit on a real section, and the top bar must stay in place. It glides
             # there, so give it a moment on a busy machine.
             for _ in range(30):
@@ -470,7 +471,7 @@ class TestInterface(AppTestCase):
             self.assertEqual(self.page.locator("header").first.bounding_box()["y"], 0, step)
             self.assertGreaterEqual(card["x"], 0)
             self.assertLessEqual(card["y"] + card["height"], 940)
-            self.click("Next" if step < 8 else "Done")
+            self.click("Next" if step < total else "Done")
         expect(tour).to_have_count(0)
         expect(self.page.get_by_role("heading", name="Automation control")).to_be_visible()
         self.page.wait_for_timeout(300)
