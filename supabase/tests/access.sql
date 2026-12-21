@@ -7,6 +7,7 @@ create role anon;
 create role authenticated;
 create schema auth;
 create table auth.users (id uuid primary key, email text, email_confirmed_at timestamptz);
+create table auth.identities (user_id uuid references auth.users (id), provider text, identity_data jsonb);
 create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('app.user_id', true), '')::uuid $$;
 create schema storage;
 create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
@@ -79,6 +80,8 @@ end $$;
 -- Install counts: any copy may report, nobody but a builder with a confirmed Gmail may read.
 update auth.users set email = 'builder@example.com', email_confirmed_at = now() where id = '00000000-0000-0000-0000-00000000000b';
 insert into public.admins (email_sha256, name) values (encode(sha256(convert_to('builder@example.com', 'UTF8')), 'hex'), 'Builder');
+-- User a signs up with email and a builder's address, but has no Google identity: not an admin.
+update auth.users set email = 'builder@example.com', email_confirmed_at = now() where id = '00000000-0000-0000-0000-00000000000a';
 set local role anon;
 set local app.user_id = '';
 do $$ begin
@@ -86,17 +89,32 @@ do $$ begin
   assert pg_temp.reached('select * from public.installs') = 0, 'an anonymous copy reads installs';
   assert pg_temp.reached('select * from public.install_events') = 0, 'an anonymous copy reads events';
   assert pg_temp.reached('insert into public.install_events (install_id, kind) values (''00000000-0000-0000-0000-0000000000c1'', ''run'')') = -1, 'a copy writes events directly';
+  assert public.report_install('00000000-0000-0000-0000-0000000000c1', '2.2.0', 'Windows 11', true, 'run', '{"applied": 3, "skipped": 2}'), 'a copy reports a run';
+  begin
+    perform public.report_install('00000000-0000-0000-0000-0000000000c1', '2.2.0', 'Windows 11', true, 'run', '{"applied": "lots"}');
+    assert false, 'a run with text counts was stored';
+  exception when raise_exception then null;
+  end;
+  begin
+    perform public.report_install('00000000-0000-0000-0000-0000000000c1', '2.2.0', 'Windows 11', true, 'run', '{"applied": 99999999}');
+    assert false, 'a run with a huge count was stored';
+  exception when raise_exception then null;
+  end;
 end $$;
 set local role authenticated;
 set local app.user_id = '00000000-0000-0000-0000-00000000000a';
 do $$ begin
-  assert pg_temp.reached('select * from public.installs') = 0, 'an ordinary user reads installs';
+  assert pg_temp.reached('select * from public.installs') = 0, 'an email sign-up with a builder address reads installs';
   assert pg_temp.reached('select * from public.admins') = 0, 'an ordinary user reads the admin list';
 end $$;
+reset role;
+insert into auth.identities values ('00000000-0000-0000-0000-00000000000b', 'google', '{"email": "builder@example.com", "email_verified": true}');
+set local role authenticated;
 set local app.user_id = '00000000-0000-0000-0000-00000000000b';
 do $$ begin
   assert pg_temp.reached('select * from public.installs') = 1, 'a builder reads installs';
   assert (select installs from public.admin_overview) = 1, 'a builder reads the totals';
+  assert (select applied_7d from public.admin_overview) = 3, 'a builder reads the applied total';
 end $$;
 reset role;
 update auth.users set email_confirmed_at = null where id = '00000000-0000-0000-0000-00000000000b';

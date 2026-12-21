@@ -32,6 +32,22 @@ create table public.install_events (
   -- For runs: {"applied": 12, "unconfirmed": 1, "ai_limit": 3, ...}. For problems: {"problem": "session_expired"}.
   detail jsonb not null default '{}' check (pg_column_size(detail) <= 2000)
 );
+
+-- A run's counts are whole numbers from 0 to 10000; a problem is one short word. Nothing else is accepted,
+-- so a copy cannot store text or huge numbers that would break the admin totals.
+create or replace function public.valid_event_detail(kind text, detail jsonb) returns boolean
+language sql immutable set search_path = public as $$
+  select jsonb_typeof(detail) = 'object' and case
+    when kind = 'problem' then
+      (select bool_and(key = 'problem' and jsonb_typeof(value) = 'string' and (value #>> '{}') ~ '^[a-z_]{1,40}$')
+       from jsonb_each(detail))
+    else
+      (select bool_and(key ~ '^[a-z_]{1,30}$' and jsonb_typeof(value) = 'number'
+                       and (value #>> '{}') ~ '^[0-9]{1,5}$' and (value #>> '{}')::int <= 10000)
+       from jsonb_each(detail))
+  end is not false
+$$;
+alter table public.install_events add constraint install_events_detail_valid check (public.valid_event_detail(kind, detail));
 create index install_events_at on public.install_events (at desc);
 create index install_events_install on public.install_events (install_id, at desc);
 
@@ -58,6 +74,13 @@ language sql stable security definer set search_path = public as $$
     from auth.users u
     join public.admins a on a.email_sha256 = encode(sha256(convert_to(lower(u.email), 'UTF8')), 'hex')
     where u.id = auth.uid() and u.email_confirmed_at is not null
+      -- And Google itself vouches for that address, so an email sign-up with a builder's address is not enough.
+      and exists (
+        select 1 from auth.identities i
+        where i.user_id = u.id and i.provider = 'google'
+          and lower(i.identity_data ->> 'email') = lower(u.email)
+          and coalesce((i.identity_data ->> 'email_verified')::boolean, false)
+      )
   )
 $$;
 
@@ -80,6 +103,9 @@ begin
   if p_kind not in ('install', 'gmail_connected', 'run', 'problem', 'update') then
     raise exception 'unknown event';
   end if;
+  if not public.valid_event_detail(p_kind, coalesce(p_detail, '{}')) then
+    raise exception 'event details must be counts';
+  end if;
   -- Rate limit: at most 60 events per install per hour.
   select count(*) into recent from install_events where install_id = p_install_id and at > now() - interval '1 hour';
   if recent >= 60 then
@@ -92,7 +118,8 @@ begin
     app_version = excluded.app_version,
     windows = excluded.windows,
     gmail_connected = excluded.gmail_connected,
-    user_id = coalesce(auth.uid(), installs.user_id)
+    -- The account is linked once and never moved to another one.
+    user_id = coalesce(installs.user_id, auth.uid())
   returning blocked into is_blocked;
   insert into install_events (install_id, kind, detail) values (p_install_id, p_kind, coalesce(p_detail, '{}'));
   return not is_blocked;
@@ -109,4 +136,5 @@ select
   (select count(*) from installs where last_seen between now() - interval '14 days' and now() - interval '7 days') as active_previous_7d,
   (select count(*) from installs where first_seen > now() - interval '7 days') as new_7d,
   (select count(*) from installs where gmail_connected) as gmail,
-  (select coalesce(sum((detail ->> 'applied')::int), 0) from install_events where kind = 'run' and at > now() - interval '7 days') as applied_7d;
+  (select coalesce(sum((detail ->> 'applied')::bigint), 0) from install_events
+   where kind = 'run' and jsonb_typeof(detail -> 'applied') = 'number' and at > now() - interval '7 days') as applied_7d;
